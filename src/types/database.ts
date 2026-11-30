@@ -276,6 +276,53 @@ export type Database = {
           },
         ]
       }
+      catalog_reclassifications: {
+        Row: {
+          categoria_de: string | null
+          categoria_para: string
+          codigo: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          nome: string
+          nome_normalizado: string
+          origem: string
+          store_id: string
+        }
+        Insert: {
+          categoria_de?: string | null
+          categoria_para: string
+          codigo?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          nome: string
+          nome_normalizado: string
+          origem?: string
+          store_id: string
+        }
+        Update: {
+          categoria_de?: string | null
+          categoria_para?: string
+          codigo?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          nome?: string
+          nome_normalizado?: string
+          origem?: string
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "catalog_reclassifications_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       catalog_shared_library: {
         Row: {
           atualizado_em: string
@@ -1733,6 +1780,7 @@ export type Database = {
           cor_destaque: string
           feriados_datas: string[]
           hidden_categories: string[]
+          hidden_screens: string[]
           horario: Json
           meta_geral_fallback: number
           modelo_ranking: string
@@ -1752,6 +1800,7 @@ export type Database = {
           cor_destaque?: string
           feriados_datas?: string[]
           hidden_categories?: string[]
+          hidden_screens?: string[]
           horario?: Json
           meta_geral_fallback?: number
           modelo_ranking?: string
@@ -1771,6 +1820,7 @@ export type Database = {
           cor_destaque?: string
           feriados_datas?: string[]
           hidden_categories?: string[]
+          hidden_screens?: string[]
           horario?: Json
           meta_geral_fallback?: number
           modelo_ranking?: string

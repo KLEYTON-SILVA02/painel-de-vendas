@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Suspense, lazy, useState } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { isScreenHidden } from '../lib/business/hiddenScreens';
+import { useHiddenScreens } from '../lib/useHiddenScreens';
 import { useAuth } from '../auth/AuthContext';
 import { BillingBlockedNotice } from '../components/BillingBlockedNotice';
 import { LockedStoreNotice } from '../components/LockedStoreNotice';
@@ -116,6 +118,7 @@ export function AppShell() {
   const [collapsed, setCollapsed] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const hiddenScreens = useHiddenScreens();
   const { data: storeSettings } = useStoreSettings();
   const isMobileV2 = useIsMobileV2();
 
@@ -299,6 +302,10 @@ export function AppShell() {
               session/sidebar. */}
           <ErrorBoundary key={location.pathname}>
           <Suspense fallback={<PageLoading />}>
+          {isScreenHidden(location.pathname, hiddenScreens) ? (
+            // Tela oculta em Configurações: volta ao Início sem nem montar a tela.
+            <Navigate to="/" replace />
+          ) : (
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/ranking" element={<RankingPage />} />
@@ -352,6 +359,7 @@ export function AppShell() {
             />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
+          )}
           </Suspense>
           </ErrorBoundary>
           </main>

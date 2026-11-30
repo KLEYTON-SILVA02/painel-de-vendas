@@ -822,8 +822,8 @@ export function useReclassifyProdutos(storeId: string | undefined) {
     }: {
       produtos: string[];
       categoria: CategoryKey;
-      catalog: { id: string; nome: string; codigo?: string | null }[];
-      sales: { id: string; produto: string; dataISO?: string | null; codigo?: string | null }[];
+      catalog: { id: string; nome: string; codigo?: string | null; categoria?: string | null }[];
+      sales: { id: string; produto: string; dataISO?: string | null; codigo?: string | null; grupo?: string | null }[];
       /** Optional — when set, the retroactive `sales.grupo` update only
        * touches sales within this window instead of the product's entire
        * history (the `catalog` upsert above still always applies store-
@@ -858,6 +858,16 @@ export function useReclassifyProdutos(storeId: string | undefined) {
         else salesByNorm.set(key, [s]);
       }
 
+      const historico: {
+        store_id: string;
+        nome: string;
+        nome_normalizado: string;
+        codigo: string | null;
+        categoria_de: string | null;
+        categoria_para: CategoryKey;
+        origem: 'manual' | 'substancia';
+      }[] = [];
+
       for (const nome of produtos) {
         const n = normalize(nome);
 
@@ -872,9 +882,11 @@ export function useReclassifyProdutos(storeId: string | undefined) {
         // existe um código por nome; em caso raro de divergência, fica com
         // o mais frequente — nunca trava a reclassificação por causa disso.
         const codigoCounts = new Map<string, number>();
+        const grupoCounts = new Map<string, number>();
         for (const s of salesByNorm.get(n) ?? []) {
           const c = (s.codigo ?? '').trim();
           if (c) codigoCounts.set(c, (codigoCounts.get(c) ?? 0) + 1);
+          if (s.grupo) grupoCounts.set(s.grupo, (grupoCounts.get(s.grupo) ?? 0) + 1);
         }
         let codigo: string | null = null;
         let melhorContagem = 0;
@@ -886,6 +898,32 @@ export function useReclassifyProdutos(storeId: string | undefined) {
         });
 
         const existing = catalog.find((c) => normalize(c.nome) === n);
+
+        // Histórico (aba Reclassificados): onde o sistema tinha este produto ANTES.
+        // Catálogo manda (é o degrau 1 do motor); sem linha, vale a categoria mais
+        // comum nas vendas já gravadas. Só vira registro se a categoria muda de fato.
+        let categoriaDe: string | null = existing?.categoria ?? null;
+        if (!categoriaDe) {
+          let melhor = 0;
+          grupoCounts.forEach((count, g) => {
+            if (count > melhor) {
+              melhor = count;
+              categoriaDe = g;
+            }
+          });
+        }
+        if (categoriaDe !== categoria) {
+          historico.push({
+            store_id: storeId,
+            nome,
+            nome_normalizado: n,
+            codigo,
+            categoria_de: categoriaDe,
+            categoria_para: categoria,
+            origem,
+          });
+        }
+
         if (existing) {
           // Só preenche o código se o catálogo ainda não tinha um — nunca
           // sobrescreve um código já gravado (manualmente ou por uma
@@ -949,11 +987,21 @@ export function useReclassifyProdutos(storeId: string | undefined) {
         const { error } = await supabase.from('sales').update({ grupo: categoria }).in('id', chunk);
         if (error) throw error;
       }
+
+      // Melhor-esforço: o histórico é só registro — uma falha aqui nunca desfaz nem
+      // derruba a reclassificação em si (catálogo e vendas já foram atualizados).
+      if (historico.length > 0) {
+        for (let i = 0; i < historico.length; i += 500) {
+          const { error } = await supabase.from('catalog_reclassifications').insert(historico.slice(i, i + 500));
+          if (error) break;
+        }
+      }
       return ids.length;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sales'] });
       qc.invalidateQueries({ queryKey: ['catalog'] });
+      qc.invalidateQueries({ queryKey: ['catalog_reclassifications'] });
     },
   });
 }

@@ -21,6 +21,8 @@ import {
   type BulkDeletableTable,
 } from '../../lib/mutations';
 import { FIELD_NAMES, type ImportField } from '../../lib/business/importMapping';
+import { HIDEABLE_SCREENS, type HideableScreen } from '../../lib/business/hiddenScreens';
+import { useHiddenScreens } from '../../lib/useHiddenScreens';
 import {
   countRowsInRange,
   useImportFieldOverrides,
@@ -156,9 +158,82 @@ export function ConfiguracoesPage() {
 
       <ImportColumnsCard />
 
+      <HiddenScreensCard />
+
       <AccessCard />
 
       <DangerZoneCard />
+    </div>
+  );
+}
+
+/** Ocultar telas pouco usadas (store_settings.hidden_screens, migration 0116).
+ * Vale para a loja toda. A tela oculta some do menu e dos cards do ADM e o
+ * endereço dela volta para o Início — assim ela nem chega a abrir nem a carregar
+ * dados. Nada é apagado; é só desmarcar para a tela voltar. Início, ADM,
+ * Importar, Configurações e Suporte não entram na lista, para ninguém se trancar. */
+function HiddenScreensCard() {
+  const { profile } = useAuth();
+  const hidden = useHiddenScreens();
+  const update = useUpdateStoreSettings(profile?.store_id);
+
+  function toggle(key: string) {
+    const next = hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key];
+    update.mutate({ hidden_screens: next });
+  }
+
+  // Só as telas da área ADM moram aqui; Ranking/Dinâmicas/Conquistas/UVC/Tutoriais
+  // se ocultam do menu em ADM > Nomes das Categorias.
+  const grupos: { titulo: string; itens: HideableScreen[] }[] = [
+    { titulo: 'Área ADM', itens: HIDEABLE_SCREENS.filter((x) => x.grupo === 'adm') },
+  ];
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <h3 className="text-cyan-400 font-semibold">🙈 Ocultar telas</h3>
+        {hidden.length > 0 && (
+          <button
+            onClick={() => update.mutate({ hidden_screens: [] })}
+            disabled={update.isPending}
+            className="text-xs text-cyan-400 rounded-full px-2 py-1 border border-cyan-800 disabled:opacity-50"
+          >
+            Mostrar todas
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-slate-500 mb-3">
+        Telas da área ADM que você não usa somem dos cards e o endereço abre direto o Início. Nada é apagado — desmarque para voltar.
+      </p>
+      <div className="flex flex-col gap-3">
+        {grupos.map((g) => (
+          <div key={g.titulo}>
+            <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-1.5">{g.titulo}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
+              {g.itens.map((x) => {
+                const off = hidden.includes(x.key);
+                return (
+                  <button
+                    key={x.key}
+                    onClick={() => toggle(x.key)}
+                    disabled={update.isPending}
+                    title={off ? 'Oculta — clique para mostrar' : 'Visível — clique para ocultar'}
+                    className={`w-full rounded-lg px-3 py-1.5 text-xs truncate disabled:opacity-60 ${
+                      off ? 'bg-cyan-500 text-slate-950 font-medium' : 'border border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {off ? '🚫 ' : ''}
+                    {x.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] text-slate-600 mt-3">
+        Sempre visíveis: Início, ADM, Importar, Configurações e Suporte. Categorias, Ranking, Dinâmicas, Conquistas, UVC e Tutoriais se ocultam do menu em ADM &gt; Nomes das Categorias.
+      </p>
     </div>
   );
 }

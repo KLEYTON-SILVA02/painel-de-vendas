@@ -144,11 +144,9 @@ function resolveRankFilterParams(
 
 function RankFilterBar({
   dynamics,
-  hiddenCategories,
   dsmLabel,
 }: {
   dynamics: Dynamic[];
-  hiddenCategories: string[];
   /** category_types.nome for the 'dsm' row, only when it's ativo — null
    * hides the button, same "ocultar" rule the sidebar/DSM page follow. */
   dsmLabel: string | null;
@@ -158,11 +156,11 @@ function RankFilterBar({
   const today = todayISO();
   const activeDynamics = dynamics.filter((d) => d.dataFim >= today);
   // 'ALL' shows the store's "Mercadoria Geral" label/total (see the comment
-  // above RANK_FILTERS) — hiding MER hides this button too, per ADM
-  // Nomes das Categorias (store_settings.hidden_categories).
-  const visibleFilters = [...RANK_FILTERS, { k: 'LEVMEL' as RankFilter, l: 'Levmel' }, { k: 'CHIP' as RankFilter, l: 'Chip' }].filter(
-    (x) => !hiddenCategories.includes(x.k === 'ALL' ? 'MER' : x.k),
-  );
+  // above RANK_FILTERS). Ocultar uma categoria em ADM > Nomes das Categorias
+  // (store_settings.hidden_categories) tira só o atalho do MENU LATERAL — os
+  // botões de filtro daqui ficam sempre todos visíveis (pedido do usuário,
+  // 2026-11-30: ocultar é só o acesso à interface pelo menu).
+  const visibleFilters = [...RANK_FILTERS, { k: 'LEVMEL' as RankFilter, l: 'Levmel' }, { k: 'CHIP' as RankFilter, l: 'Chip' }];
 
   return (
     <>
@@ -422,21 +420,13 @@ export function DashboardPage() {
   // rankFilter lives in DateRangeContext, shared with RankingPage — sem
   // isso, escolher uma categoria lá (ou aqui, numa visita anterior) deixava
   // a Tela Início sempre "presa" naquela categoria da próxima vez que fosse
-  // aberta. Volta sempre para Mercadoria Geral ao entrar/retornar aqui —
-  // a menos que a própria loja tenha ocultado essa categoria (ADM > Nomes
-  // das Categorias), caso em que não haveria botão nenhum destacado; nesse
-  // caso cai para a primeira categoria ainda visível.
+  // aberta. Volta sempre para Mercadoria Geral ao entrar/retornar aqui (os
+  // botões de filtro ficam sempre todos visíveis, mesmo com categoria oculta
+  // do menu lateral — ver RankFilterBar).
   useEffect(() => {
-    if (storeSettings?.hidden_categories.includes('MER')) {
-      const fallback = ([...RANK_FILTERS.slice(1), { k: 'LEVMEL' as RankFilter }, { k: 'CHIP' as RankFilter }] as { k: RankFilter }[]).find(
-        (x) => !storeSettings.hidden_categories.includes(x.k as string),
-      );
-      setRankFilter(fallback?.k ?? 'ALL');
-    } else {
-      setRankFilter('ALL');
-    }
+    setRankFilter('ALL');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storeSettings?.hidden_categories]);
+  }, []);
 
   // Safe stand-ins for the useMemo calls below, so their hook call order
   // never depends on whether every query has resolved yet — the
@@ -968,7 +958,7 @@ export function DashboardPage() {
               ranking/Gerar imagem/Premium moraram embaixo do pódio (ver
               `footer` de PodiumSplit abaixo), em vez de dividir essa linha
               com os filtros (pedido explícito do usuário, 2026-10-27). */}
-          <RankFilterBar dynamics={dynamics} hiddenCategories={storeSettings.hidden_categories} dsmLabel={dsmCategory?.ativo ? dsmCategory.nome : null} />
+          <RankFilterBar dynamics={dynamics} dsmLabel={dsmCategory?.ativo ? dsmCategory.nome : null} />
           <div className="mt-3">
             {storeSettings.ranking_moderno ? (
               <PodiumSplit

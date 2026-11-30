@@ -4,6 +4,8 @@ import { useAuth } from '../../auth/AuthContext';
 import { HelpTip } from '../../components/HelpTip';
 import { useCategoryLabelMap } from '../../lib/business/categoryLabels';
 import { CAT_KEYS, classifyProductTier, type CategoryKey } from '../../lib/business/classification';
+import { findCategoryConflicts } from '../../lib/business/categoryConflicts';
+import { buildKnownProducts, buildSimilarIndex, buildUniverse, suggestSimilar, type SimilarSuggestion } from '../../lib/business/similarProducts';
 import { buildClassificationInputs } from '../../lib/mappers';
 import { fmtMoney } from '../../lib/format';
 import { normalize } from '../../lib/business/normalize';
@@ -11,6 +13,7 @@ import { useDeleteRow, useReclassifyProdutos } from '../../lib/mutations';
 import {
   useBrandKeywords,
   useCatalog,
+  useCatalogReclassifications,
   useCatalogSharedLibrary,
   useCollaborators,
   useExclusiveBrands,
@@ -20,7 +23,7 @@ import {
 } from '../../lib/queries';
 import { VISITANTE_SETOR } from '../../lib/business/types';
 
-type Tab = 'pendentes' | CategoryKey | 'recentes';
+type Tab = 'pendentes' | 'conferencia' | CategoryKey | 'recentes';
 
 export function AuditoriaPage() {
   const categoryLabels = useCategoryLabelMap();
@@ -33,6 +36,7 @@ export function AuditoriaPage() {
   const { data: exclusiveBrands } = useExclusiveBrands();
   const { data: store } = useStore();
   const { data: sharedLibrary } = useCatalogSharedLibrary(store?.modelo_catalogo);
+  const { data: reclassificacoes } = useCatalogReclassifications();
   const deleteCatalog = useDeleteRow('catalog', 'catalog');
   const reclassifyMutation = useReclassifyProdutos(profile?.store_id);
 
@@ -52,6 +56,13 @@ export function AuditoriaPage() {
     () => (catalog && products && brandKeywords && exclusiveBrands ? buildClassificationInputs(catalog, products, brandKeywords, exclusiveBrands) : null),
     [catalog, products, brandKeywords, exclusiveBrands],
   );
+  // Produtos parecidos (palavras do nome) com os já classificados — peso maior para os
+  // reclassificados. Só sugestão; ver similarProducts.ts.
+  const similarIndex = useMemo(
+    () => (catalog ? buildSimilarIndex(buildKnownProducts(catalog, reclassificacoes ?? [])) : null),
+    [catalog, reclassificacoes],
+  );
+  const similarUniverso = useMemo(() => (sales ? buildUniverse(sales.map((s) => s.produto)) : null), [sales]);
   const sharedSuggestions = useMemo(() => {
     const map = new Map<string, CategoryKey>();
     (sharedLibrary ?? []).forEach((row) => map.set(row.nome_normalizado, row.categoria as CategoryKey));
@@ -116,12 +127,18 @@ export function AuditoriaPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 flex-1">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 flex-1">
             <button
               onClick={() => setTab('pendentes')}
               className={`w-full rounded-lg px-3 py-1.5 text-xs ${tab === 'pendentes' ? 'bg-cyan-500 text-slate-950 font-medium' : 'border border-slate-700 text-slate-300'}`}
             >
               Pendentes de Revisão
+            </button>
+            <button
+              onClick={() => setTab('conferencia')}
+              className={`w-full rounded-lg px-3 py-1.5 text-xs ${tab === 'conferencia' ? 'bg-cyan-500 text-slate-950 font-medium' : 'border border-slate-700 text-slate-300'}`}
+            >
+              Conferência
             </button>
             {CAT_KEYS.map((k) => (
               <button
@@ -156,7 +173,12 @@ export function AuditoriaPage() {
           setBulkCat={setBulkCat}
           reclassify={reclassify}
           sharedSuggestions={sharedSuggestions}
+          similarIndex={similarIndex}
+          similarUniverso={similarUniverso}
         />
+      )}
+      {tab === 'conferencia' && (
+        <ConferenciaTab sales={sales} from={from} to={to} colab={colab} inputs={inputs} reclassify={reclassify} busy={reclassifyMutation.isPending} />
       )}
       {tab === 'recentes' && <RecentesTab catalog={catalog} />}
       {CAT_KEYS.includes(tab as CategoryKey) && (
@@ -208,6 +230,8 @@ function PendentesTab({
   setBulkCat,
   reclassify,
   sharedSuggestions,
+  similarIndex,
+  similarUniverso,
 }: {
   sales: { produto: string; codigo?: string | null; qtd: number; valor: number; dataISO: string | null; matricula: string }[];
   from: string;
@@ -223,6 +247,9 @@ function PendentesTab({
    * loja do mesmo grupo que já classificou esse mesmo produto. Só sugere:
    * aplicar continua sendo um clique explícito do ADM, nunca automático. */
   sharedSuggestions: Map<string, CategoryKey>;
+  /** Parecidos pelas palavras do nome (inclui os reclassificados, com peso maior). */
+  similarIndex: ReturnType<typeof buildSimilarIndex> | null;
+  similarUniverso: ReturnType<typeof buildUniverse> | null;
 }) {
   const categoryLabels = useCategoryLabelMap();
   // classifyProductTier() runs once per sale here — a full re-classification
@@ -307,12 +334,14 @@ function PendentesTab({
               <th className="py-1.5 pr-3">Qtd</th>
               <th className="py-1.5 pr-3">Valor</th>
               <th className="py-1.5 pr-3">Sugestão do grupo</th>
+              <th className="py-1.5 pr-3">Parecidos</th>
               <th className="py-1.5 pr-3">Reclassificar</th>
             </tr>
           </thead>
           <tbody>
             {list.map((p) => {
               const sugestao = sharedSuggestions.get(normalize(p.produto));
+              const parecido: SimilarSuggestion | null = similarIndex ? suggestSimilar(p.produto, similarIndex, similarUniverso ?? undefined) : null;
               return (
                 <tr key={p.produto} className="border-b border-slate-900">
                   <td className="py-1.5 pr-3">
@@ -336,6 +365,19 @@ function PendentesTab({
                     )}
                   </td>
                   <td className="py-1.5 pr-3">
+                    {parecido ? (
+                      <button
+                        onClick={() => reclassify([p.produto], parecido.categoria)}
+                        className="rounded-full bg-cyan-500/15 text-cyan-300 px-2 py-0.5 text-[11px] font-medium hover:bg-cyan-500/25 whitespace-nowrap"
+                        title={`“${parecido.palavra}” aparece em ${parecido.produtosNaCategoria} de ${parecido.produtos} produtos já classificados nesta categoria. Ex.: ${parecido.exemplos.join(' | ')}. Clique para aplicar.`}
+                      >
+                        {categoryLabels[parecido.categoria]} ✓
+                      </button>
+                    ) : (
+                      <span className="text-slate-700">—</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 pr-3">
                     <select defaultValue="" onChange={(e) => e.target.value && reclassify([p.produto], e.target.value as CategoryKey)} className="input">
                       <option value="">—</option>
                       {CAT_KEYS.map((k) => (
@@ -350,6 +392,133 @@ function PendentesTab({
             })}
           </tbody>
         </table>
+      )}
+    </div>
+  );
+}
+
+/** Produtos com vendas gravadas em mais de uma categoria (ver categoryConflicts.ts).
+ * Só mostra — corrigir é um clique explícito, pela mesma rotina de reclassificação
+ * da aba Pendentes (atualiza o catálogo e as vendas já gravadas do produto). */
+function ConferenciaTab({
+  sales,
+  from,
+  to,
+  colab,
+  inputs,
+  reclassify,
+  busy,
+}: {
+  sales: { produto: string; codigo?: string | null; grupo: CategoryKey | null; dataISO: string | null; matricula: string }[];
+  from: string;
+  to: string;
+  colab: string;
+  inputs: ReturnType<typeof buildClassificationInputs>;
+  reclassify: (produtos: string[], categoria: CategoryKey) => Promise<void>;
+  busy: boolean;
+}) {
+  const categoryLabels = useCategoryLabelMap();
+  const report = useMemo(() => {
+    const filtradas = sales.filter((s) => {
+      if (from && s.dataISO && s.dataISO < from) return false;
+      if (to && s.dataISO && s.dataISO > to) return false;
+      if (colab && s.matricula !== colab) return false;
+      return true;
+    });
+    return findCategoryConflicts(filtradas, inputs);
+  }, [sales, from, to, colab, inputs]);
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+      <h3 className="font-semibold text-sm mb-1">🔍 Produtos em mais de uma categoria</h3>
+      <p className="text-xs text-slate-500 mb-3">
+        Mesmo produto (pelo pré-código) com vendas em categorias diferentes. Escolha a certa — vale pro catálogo e pras
+        vendas já gravadas (segue o filtro De/Até).
+        {report.totalProdutos > 0 && (
+          <>
+            {' '}
+            <span className="text-slate-300">
+              {report.totalProdutos} produto{report.totalProdutos === 1 ? '' : 's'} · {report.totalDivergentes} venda
+              {report.totalDivergentes === 1 ? '' : 's'} fora da categoria principal.
+            </span>
+          </>
+        )}
+      </p>
+      {report.conflitos.length === 0 ? (
+        <div className="text-sm text-slate-500 py-4 text-center">Nenhum conflito neste período/filtro. ✅</div>
+      ) : (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-slate-400 border-b border-slate-800">
+              <th className="py-1.5 pr-3">Produto</th>
+              <th className="py-1.5 pr-3">Categorias nas vendas</th>
+              <th className="py-1.5 pr-3">Regra de hoje</th>
+              <th className="py-1.5 pr-3">Corrigir para</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.conflitos.map((c) => (
+              <tr key={c.chave} className="border-b border-slate-900 align-top">
+                <td className="py-1.5 pr-3">
+                  <div className="truncate max-w-[22rem]" title={c.nomes.join(' | ')}>
+                    {c.nome}
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    {c.codigo ?? 'sem código'}
+                    {c.nomes.length > 1 ? ` · ${c.nomes.length} nomes` : ''}
+                  </div>
+                </td>
+                <td className="py-1.5 pr-3">
+                  <div className="flex flex-wrap gap-1">
+                    {CAT_KEYS.filter((k) => c.porCategoria[k]).map((k) => (
+                      <span key={k} className="bg-slate-800 rounded-full px-2 py-0.5 whitespace-nowrap">
+                        {categoryLabels[k]} <span className="font-mono text-slate-400">{c.porCategoria[k]}</span>
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="py-1.5 pr-3">
+                  {c.regraAtual ? (
+                    <button
+                      disabled={busy}
+                      onClick={() => reclassify(c.nomes, c.regraAtual!)}
+                      className="rounded-full bg-fuchsia-500/20 text-fuchsia-300 px-2 py-0.5 text-[11px] font-medium hover:bg-fuchsia-500/30 disabled:opacity-50 whitespace-nowrap"
+                      title={
+                        c.regraTier >= 4
+                          ? 'Regra fraca (lista interna ou padrão) — confira antes de aplicar.'
+                          : 'É o que o catálogo/palavras-chave dizem hoje — clique para aplicar.'
+                      }
+                    >
+                      {categoryLabels[c.regraAtual]} ✓{c.regraTier >= 4 ? ' ⚠' : ''}
+                    </button>
+                  ) : (
+                    <span className="text-slate-700">—</span>
+                  )}
+                </td>
+                <td className="py-1.5 pr-3">
+                  <select
+                    defaultValue=""
+                    disabled={busy}
+                    onChange={(e) => e.target.value && reclassify(c.nomes, e.target.value as CategoryKey)}
+                    className="input"
+                  >
+                    <option value="">—</option>
+                    {CAT_KEYS.map((k) => (
+                      <option key={k} value={k}>
+                        {categoryLabels[k]}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {report.totalProdutos > report.conflitos.length && (
+        <p className="text-xs text-slate-500 mt-2">
+          Mostrando os {report.conflitos.length} com mais vendas divergentes; corrija e volte aqui pra ver os próximos.
+        </p>
       )}
     </div>
   );
