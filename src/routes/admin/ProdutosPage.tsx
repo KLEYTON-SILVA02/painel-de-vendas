@@ -19,9 +19,10 @@ import {
 import { aggregateClassifiedProductsChunk, type ClassifiedProductAgg } from '../../lib/business/classifiedProductsAggregate';
 import { suggestKeyword } from '../../lib/business/keywordSuggestion';
 import { normalize } from '../../lib/business/normalize';
+import { buildKnownProducts, buildSimilarIndex, buildUniverse, suggestSimilar, type SimilarSuggestion } from '../../lib/business/similarProducts';
 import type { Sale } from '../../lib/business/types';
 import { buildClassificationInputs } from '../../lib/mappers';
-import { fmtDateBR, fmtMoney } from '../../lib/format';
+import { fmtDateBR, fmtDateTimeBR, fmtMoney } from '../../lib/format';
 import { isMobileDevice } from '../../lib/whatsapp';
 import {
   useApplySharedCodigo,
@@ -37,6 +38,7 @@ import {
 import {
   useBrandKeywords,
   useCatalog,
+  useCatalogReclassifications,
   useCatalogSharedLibrary,
   useExclusiveBrands,
   useGenericSubstances,
@@ -46,11 +48,12 @@ import {
   useStoreSettings,
 } from '../../lib/queries';
 
-type Tab = 'produtos' | 'catalogo' | 'classificados' | 'palavras' | 'substancias';
+type Tab = 'produtos' | 'catalogo' | 'classificados' | 'reclassificados' | 'palavras' | 'substancias';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'produtos', label: 'Produtos' },
   { id: 'catalogo', label: 'Catálogo' },
   { id: 'classificados', label: 'Classificados' },
+  { id: 'reclassificados', label: 'Reclassificados' },
   { id: 'palavras', label: 'Palavras-chave' },
   { id: 'substancias', label: 'Substâncias' },
 ];
@@ -65,7 +68,7 @@ export function ProdutosPage() {
         <div className="flex items-center gap-2">
           {/* Botões de aba esticados lado a lado, largura igual — mesmo
              padrão responsivo já usado nos filtros de Classificados. */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 flex-1">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 flex-1">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -85,6 +88,8 @@ export function ProdutosPage() {
                   ? 'Lista de produtos exatos já reconhecidos automaticamente na importação de vendas.'
                   : tab === 'classificados'
                     ? 'Todo produto já visto em alguma venda, com a categoria que o sistema identificou — reclassifique aqui se algo saiu errado.'
+                    : tab === 'reclassificados'
+                      ? 'Produtos que você já moveu de categoria. O sistema usa as palavras deles para sugerir outros parecidos que ainda estão no lugar errado.'
                     : tab === 'palavras'
                       ? 'Palavras-chave usadas para reconhecer produtos novos automaticamente, sem precisar cadastrar um a um. Em Marcas Exclusivas, qualquer palavra cadastrada aqui sempre vence, mesmo sobre outra categoria.'
                       : 'Substâncias usadas para reconhecer produtos Genéricos automaticamente pelo nome.'
@@ -96,6 +101,7 @@ export function ProdutosPage() {
       {tab === 'produtos' && <ProdutosTab group={group} setGroup={setGroup} />}
       {tab === 'catalogo' && <CatalogoTab />}
       {tab === 'classificados' && <ClassificadosTab />}
+      {tab === 'reclassificados' && <ReclassificadosTab />}
       {tab === 'palavras' && <PalavrasTab />}
       {tab === 'substancias' && <SubstanciasTab />}
     </div>
@@ -1242,6 +1248,242 @@ function PauseOverlay({ done, total }: { done: number; total: number }) {
       <p className="text-xs text-slate-500 text-center max-w-xs">
         Processando em partes para não travar o navegador — aguarde um instante.
       </p>
+    </div>
+  );
+}
+
+/** Aba "Reclassificados": (1) histórico de tudo que o ADM moveu de categoria;
+ * (2) produtos ainda no lugar errado que se parecem com os já corrigidos — pelas
+ * palavras do nome (similarProducts.ts). Só sugere: aplicar é um clique explícito,
+ * e produto que já está no Catálogo (classificado à mão) nunca é questionado. */
+function ReclassificadosTab() {
+  const CAT_LABEL = useCategoryLabelMap();
+  const { profile } = useAuth();
+  const { data: reclass } = useCatalogReclassifications();
+  const { data: catalog } = useCatalog();
+  const { data: sales } = useSales();
+  const reclassify = useReclassifyProdutos(profile?.store_id);
+  const [filtro, setFiltro] = useState<CategoryKey | 'ALL'>('ALL');
+  const [busca, setBusca] = useState('');
+  const [aplicando, setAplicando] = useState(false);
+  const [marcados, setMarcados] = useState<Set<string>>(new Set());
+
+  const historico = useMemo(() => {
+    const q = normalize(busca);
+    return (reclass ?? []).filter((r) => (filtro === 'ALL' || r.categoria_para === filtro) && (!q || r.nome_normalizado.includes(q)));
+  }, [reclass, filtro, busca]);
+
+  // Produtos vendidos que NÃO estão no Catálogo (categoria veio de regra, não de você),
+  // com a categoria em que as vendas estão hoje, comparados com o que os parecidos dizem.
+  const candidatos = useMemo(() => {
+    if (!sales || !catalog) return [];
+    const index = buildSimilarIndex(buildKnownProducts(catalog, reclass ?? []));
+    const universo = buildUniverse(sales.map((x) => x.produto));
+    const noCatalogo = new Set(catalog.map((c) => normalize(c.nome)));
+    const porProduto = new Map<string, { nome: string; grupos: Map<CategoryKey, number>; vendas: number }>();
+    for (const sale of sales) {
+      if (!sale.grupo) continue;
+      const n = normalize(sale.produto);
+      if (!n || noCatalogo.has(n)) continue;
+      let e = porProduto.get(n);
+      if (!e) {
+        e = { nome: sale.produto, grupos: new Map(), vendas: 0 };
+        porProduto.set(n, e);
+      }
+      e.grupos.set(sale.grupo, (e.grupos.get(sale.grupo) ?? 0) + 1);
+      e.vendas++;
+    }
+    const out: { nome: string; atual: CategoryKey; vendas: number; sugestao: SimilarSuggestion }[] = [];
+    porProduto.forEach((e) => {
+      let atual: CategoryKey | null = null;
+      let maior = 0;
+      e.grupos.forEach((c, g) => {
+        if (c > maior) {
+          maior = c;
+          atual = g;
+        }
+      });
+      // MP (Marca Exclusiva) é decidido por regra própria — nunca questionado aqui.
+      if (!atual || atual === 'MP') return;
+      const sugestao = suggestSimilar(e.nome, index, universo);
+      if (!sugestao || sugestao.categoria === atual) return;
+      out.push({ nome: e.nome, atual, vendas: e.vendas, sugestao });
+    });
+    out.sort((a, b) => b.vendas - a.vendas);
+    return out;
+  }, [sales, catalog, reclass]);
+
+  if (!reclass || !catalog || !sales) return <PageLoading />;
+
+  async function aplicar(lista: typeof candidatos) {
+    const porCategoria = new Map<CategoryKey, string[]>();
+    lista.forEach((c) => porCategoria.set(c.sugestao.categoria, [...(porCategoria.get(c.sugestao.categoria) ?? []), c.nome]));
+    setAplicando(true);
+    try {
+      for (const [categoria, produtos] of porCategoria) {
+        // eslint-disable-next-line no-await-in-loop
+        await reclassify.mutateAsync({ produtos, categoria, catalog: catalog!, sales: sales! });
+      }
+    } finally {
+      setAplicando(false);
+    }
+  }
+
+  async function aplicarMarcados() {
+    const escolhidos = candidatos.filter((c) => marcados.has(c.nome));
+    const resumo = CAT_KEYS.map((k) => ({ k, n: escolhidos.filter((c) => c.sugestao.categoria === k).length }))
+      .filter((x) => x.n > 0)
+      .map((x) => `${x.n} → ${CAT_LABEL[x.k]}`)
+      .join(', ');
+    if (!window.confirm(`Aplicar a sugestão em ${escolhidos.length} produto(s) (${resumo})? Atualiza o catálogo e as vendas já gravadas desses produtos.`)) return;
+    await aplicar(escolhidos);
+    setMarcados(new Set());
+  }
+
+  const mostrados = candidatos.slice(0, 100);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+        <h3 className="font-semibold text-sm mb-1">🔁 Produtos reclassificados ({reclass.length})</h3>
+        <p className="text-xs text-slate-500 mb-3">Todo produto que você moveu de categoria entra aqui. Começa a contar a partir de agora.</p>
+        <div className="flex flex-wrap gap-2 mb-3">
+          <select value={filtro} onChange={(e) => setFiltro(e.target.value as CategoryKey | 'ALL')} className="input">
+            <option value="ALL">Todas as categorias</option>
+            {CAT_KEYS.map((k) => (
+              <option key={k} value={k}>
+                Foram para {CAT_LABEL[k]}
+              </option>
+            ))}
+          </select>
+          <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar produto…" className="input flex-1 min-w-[10rem]" />
+        </div>
+        {historico.length === 0 ? (
+          <div className="text-sm text-slate-500 py-4 text-center">
+            {reclass.length === 0 ? 'Nenhuma reclassificação registrada ainda.' : 'Nada encontrado com esse filtro.'}
+          </div>
+        ) : (
+          <div className="max-h-[22rem] overflow-y-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 border-b border-slate-800">
+                  <th className="py-1.5 pr-3">Produto</th>
+                  <th className="py-1.5 pr-3">Mudou</th>
+                  <th className="py-1.5 pr-3">Quando</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historico.slice(0, 200).map((r) => (
+                  <tr key={r.id} className="border-b border-slate-900">
+                    <td className="py-1.5 pr-3">
+                      <div className="truncate max-w-[26rem]" title={r.nome}>
+                        {r.nome}
+                      </div>
+                      {r.origem === 'substancia' && <div className="text-[11px] text-slate-500">via Substâncias</div>}
+                    </td>
+                    <td className="py-1.5 pr-3 whitespace-nowrap">
+                      {r.categoria_de ? (
+                        <span style={{ color: CATEGORY_COLOR[r.categoria_de as CategoryKey] }}>{CAT_LABEL[r.categoria_de as CategoryKey]}</span>
+                      ) : (
+                        <span className="text-slate-500">?</span>
+                      )}{' '}
+                      →{' '}
+                      <span style={{ color: CATEGORY_COLOR[r.categoria_para as CategoryKey] }}>{CAT_LABEL[r.categoria_para as CategoryKey]}</span>
+                    </td>
+                    <td className="py-1.5 pr-3 text-slate-500 whitespace-nowrap">{fmtDateTimeBR(r.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
+          <h3 className="font-semibold text-sm">🔍 Parecidos com os já corrigidos ({candidatos.length})</h3>
+          <button
+            onClick={aplicarMarcados}
+            disabled={marcados.size === 0 || aplicando}
+            className="rounded-md bg-cyan-500 text-slate-950 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+          >
+            {aplicando ? 'Aplicando…' : `Aplicar marcados (${marcados.size})`}
+          </button>
+        </div>
+        <p className="text-xs text-slate-500 mb-3">
+          Produtos que ainda estão em outra categoria, mas cujo nome lembra vários já classificados. Só sugestão, e pode errar: confira o “Por quê” e marque só os certos.
+        </p>
+        {mostrados.length === 0 ? (
+          <div className="text-sm text-slate-500 py-4 text-center">Nenhuma sugestão agora. ✅</div>
+        ) : (
+          <div className="max-h-[28rem] overflow-y-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-400 border-b border-slate-800">
+                  <th className="py-1.5 pr-3">
+                    <input
+                      type="checkbox"
+                      title="Marcar todos os listados"
+                      checked={mostrados.length > 0 && mostrados.every((c) => marcados.has(c.nome))}
+                      onChange={(e) => setMarcados(e.target.checked ? new Set(mostrados.map((c) => c.nome)) : new Set())}
+                    />
+                  </th>
+                  <th className="py-1.5 pr-3">Produto</th>
+                  <th className="py-1.5 pr-3">Está em</th>
+                  <th className="py-1.5 pr-3">Parecidos dizem</th>
+                  <th className="py-1.5 pr-3">Por quê</th>
+                  <th className="py-1.5 pr-3"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {mostrados.map((c) => (
+                  <tr key={c.nome} className="border-b border-slate-900 align-top">
+                    <td className="py-1.5 pr-3">
+                      <input
+                        type="checkbox"
+                        checked={marcados.has(c.nome)}
+                        onChange={() => {
+                          const next = new Set(marcados);
+                          if (next.has(c.nome)) next.delete(c.nome);
+                          else next.add(c.nome);
+                          setMarcados(next);
+                        }}
+                      />
+                    </td>
+                    <td className="py-1.5 pr-3">
+                      <div className="truncate max-w-[22rem]" title={c.nome}>
+                        {c.nome}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono">{c.vendas} venda{c.vendas === 1 ? '' : 's'}</div>
+                    </td>
+                    <td className="py-1.5 pr-3 whitespace-nowrap" style={{ color: CATEGORY_COLOR[c.atual] }}>
+                      {CAT_LABEL[c.atual]}
+                    </td>
+                    <td className="py-1.5 pr-3 whitespace-nowrap font-medium" style={{ color: CATEGORY_COLOR[c.sugestao.categoria] }}>
+                      {CAT_LABEL[c.sugestao.categoria]}
+                    </td>
+                    <td className="py-1.5 pr-3 text-slate-400" title={`Exemplos: ${c.sugestao.exemplos.join(' | ')}`}>
+                      “{c.sugestao.palavra}” em {c.sugestao.produtosNaCategoria} de {c.sugestao.produtos}
+                    </td>
+                    <td className="py-1.5 pr-3">
+                      <button
+                        onClick={() => aplicar([c])}
+                        disabled={aplicando}
+                        className="rounded-full bg-fuchsia-500/20 text-fuchsia-300 px-2 py-0.5 text-[11px] font-medium hover:bg-fuchsia-500/30 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        Aplicar ✓
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {candidatos.length > mostrados.length && (
+          <p className="text-xs text-slate-500 mt-2">Mostrando os {mostrados.length} com mais vendas; aplique e volte para ver os próximos.</p>
+        )}
+      </div>
     </div>
   );
 }

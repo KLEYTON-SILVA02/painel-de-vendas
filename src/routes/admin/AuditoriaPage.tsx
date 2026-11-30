@@ -5,6 +5,7 @@ import { HelpTip } from '../../components/HelpTip';
 import { useCategoryLabelMap } from '../../lib/business/categoryLabels';
 import { CAT_KEYS, classifyProductTier, type CategoryKey } from '../../lib/business/classification';
 import { findCategoryConflicts } from '../../lib/business/categoryConflicts';
+import { buildKnownProducts, buildSimilarIndex, buildUniverse, suggestSimilar, type SimilarSuggestion } from '../../lib/business/similarProducts';
 import { buildClassificationInputs } from '../../lib/mappers';
 import { fmtMoney } from '../../lib/format';
 import { normalize } from '../../lib/business/normalize';
@@ -12,6 +13,7 @@ import { useDeleteRow, useReclassifyProdutos } from '../../lib/mutations';
 import {
   useBrandKeywords,
   useCatalog,
+  useCatalogReclassifications,
   useCatalogSharedLibrary,
   useCollaborators,
   useExclusiveBrands,
@@ -34,6 +36,7 @@ export function AuditoriaPage() {
   const { data: exclusiveBrands } = useExclusiveBrands();
   const { data: store } = useStore();
   const { data: sharedLibrary } = useCatalogSharedLibrary(store?.modelo_catalogo);
+  const { data: reclassificacoes } = useCatalogReclassifications();
   const deleteCatalog = useDeleteRow('catalog', 'catalog');
   const reclassifyMutation = useReclassifyProdutos(profile?.store_id);
 
@@ -53,6 +56,13 @@ export function AuditoriaPage() {
     () => (catalog && products && brandKeywords && exclusiveBrands ? buildClassificationInputs(catalog, products, brandKeywords, exclusiveBrands) : null),
     [catalog, products, brandKeywords, exclusiveBrands],
   );
+  // Produtos parecidos (palavras do nome) com os já classificados — peso maior para os
+  // reclassificados. Só sugestão; ver similarProducts.ts.
+  const similarIndex = useMemo(
+    () => (catalog ? buildSimilarIndex(buildKnownProducts(catalog, reclassificacoes ?? [])) : null),
+    [catalog, reclassificacoes],
+  );
+  const similarUniverso = useMemo(() => (sales ? buildUniverse(sales.map((s) => s.produto)) : null), [sales]);
   const sharedSuggestions = useMemo(() => {
     const map = new Map<string, CategoryKey>();
     (sharedLibrary ?? []).forEach((row) => map.set(row.nome_normalizado, row.categoria as CategoryKey));
@@ -163,6 +173,8 @@ export function AuditoriaPage() {
           setBulkCat={setBulkCat}
           reclassify={reclassify}
           sharedSuggestions={sharedSuggestions}
+          similarIndex={similarIndex}
+          similarUniverso={similarUniverso}
         />
       )}
       {tab === 'conferencia' && (
@@ -218,6 +230,8 @@ function PendentesTab({
   setBulkCat,
   reclassify,
   sharedSuggestions,
+  similarIndex,
+  similarUniverso,
 }: {
   sales: { produto: string; codigo?: string | null; qtd: number; valor: number; dataISO: string | null; matricula: string }[];
   from: string;
@@ -233,6 +247,9 @@ function PendentesTab({
    * loja do mesmo grupo que já classificou esse mesmo produto. Só sugere:
    * aplicar continua sendo um clique explícito do ADM, nunca automático. */
   sharedSuggestions: Map<string, CategoryKey>;
+  /** Parecidos pelas palavras do nome (inclui os reclassificados, com peso maior). */
+  similarIndex: ReturnType<typeof buildSimilarIndex> | null;
+  similarUniverso: ReturnType<typeof buildUniverse> | null;
 }) {
   const categoryLabels = useCategoryLabelMap();
   // classifyProductTier() runs once per sale here — a full re-classification
@@ -317,12 +334,14 @@ function PendentesTab({
               <th className="py-1.5 pr-3">Qtd</th>
               <th className="py-1.5 pr-3">Valor</th>
               <th className="py-1.5 pr-3">Sugestão do grupo</th>
+              <th className="py-1.5 pr-3">Parecidos</th>
               <th className="py-1.5 pr-3">Reclassificar</th>
             </tr>
           </thead>
           <tbody>
             {list.map((p) => {
               const sugestao = sharedSuggestions.get(normalize(p.produto));
+              const parecido: SimilarSuggestion | null = similarIndex ? suggestSimilar(p.produto, similarIndex, similarUniverso ?? undefined) : null;
               return (
                 <tr key={p.produto} className="border-b border-slate-900">
                   <td className="py-1.5 pr-3">
@@ -340,6 +359,19 @@ function PendentesTab({
                         title="Outra loja do mesmo grupo já classificou este produto assim — clique para aplicar aqui também."
                       >
                         {categoryLabels[sugestao]} ✓
+                      </button>
+                    ) : (
+                      <span className="text-slate-700">—</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 pr-3">
+                    {parecido ? (
+                      <button
+                        onClick={() => reclassify([p.produto], parecido.categoria)}
+                        className="rounded-full bg-cyan-500/15 text-cyan-300 px-2 py-0.5 text-[11px] font-medium hover:bg-cyan-500/25 whitespace-nowrap"
+                        title={`“${parecido.palavra}” aparece em ${parecido.produtosNaCategoria} de ${parecido.produtos} produtos já classificados nesta categoria. Ex.: ${parecido.exemplos.join(' | ')}. Clique para aplicar.`}
+                      >
+                        {categoryLabels[parecido.categoria]} ✓
                       </button>
                     ) : (
                       <span className="text-slate-700">—</span>

@@ -745,6 +745,24 @@ export function useCatalog() {
   });
 }
 
+/** Histórico de reclassificações (aba Produtos > Reclassificados) — as 1000
+ * mais recentes (limite do PostgREST por requisição, o bastante para a tela e
+ * para servir de exemplo às sugestões por parecidos). Só ADM lê (RLS). */
+export function useCatalogReclassifications() {
+  return useQuery({
+    queryKey: ['catalog_reclassifications'],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('catalog_reclassifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .range(0, 999);
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
 /** Biblioteca compartilhada por modelo_catalogo (PLANO B/MONITORAMENTO DE
  * LOJAS) — sugestões de classificação vindas de outras lojas do mesmo
  * grupo, usadas em Auditoria > Pendentes. RLS já restringe ao próprio
