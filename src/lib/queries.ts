@@ -745,6 +745,20 @@ export function useCatalog() {
   });
 }
 
+/** Data/hora da última cópia automática noturna do banco (migration 0117,
+ * public.ultimo_backup_automatico — só o ADM recebe valor). Null = ainda não rodou. */
+export function useLastAutoBackup() {
+  return useQuery({
+    queryKey: ['ultimo_backup_automatico'],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('ultimo_backup_automatico');
+      if (error) throw error;
+      return (data as string | null) ?? null;
+    },
+    staleTime: 10 * 60 * 1000,
+  });
+}
+
 /** Histórico de reclassificações (aba Produtos > Reclassificados) — as 1000
  * mais recentes (limite do PostgREST por requisição, o bastante para a tela e
  * para servir de exemplo às sugestões por parecidos). Só ADM lê (RLS). */

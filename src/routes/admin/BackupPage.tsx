@@ -4,6 +4,8 @@ import { saveBlobFile } from '../../lib/saveFile';
 import { useRef, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { fmtDateTimeBR } from '../../lib/format';
+import { useLastAutoBackup } from '../../lib/queries';
 
 const BACKUP_TABLES = [
   'collaborators',
@@ -24,6 +26,7 @@ export function BackupPage() {
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { data: ultimoAuto } = useLastAutoBackup();
 
   async function handleExport() {
     setExporting(true);
@@ -102,6 +105,14 @@ export function BackupPage() {
 
   return (
     <div className="flex flex-col gap-3">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+        <h3 className="font-semibold mb-1 text-sm">💾 Cópia automática do banco</h3>
+        <p className="text-xs text-slate-500">
+          Toda noite o sistema guarda uma cópia interna (últimos 7 dias + 3 meses). Última:{' '}
+          <span className="text-slate-300">{ultimoAuto ? fmtDateTimeBR(ultimoAuto) : 'ainda não rodou'}</span>.
+        </p>
+      </div>
+
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
         <h3 className="font-semibold mb-1 text-sm">Exportar backup</h3>
         <p className="text-xs text-slate-500 mb-3">

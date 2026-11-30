@@ -257,3 +257,9 @@ Pedido do usuário: uma varredura automática, 1h depois do fechamento de cada l
 - **Nunca ocultáveis**: Início, ADM, Importar, Configurações, Suporte. Vale para a loja toda e só para o ADM (desktop e celular).
 - Ocultar **Auditoria** também desliga a consulta pesada do selo de pendentes na tela ADM (`usePendingClassificationCount(enabled)`).
 - Honestidade sobre memória: telas `lazy` que ninguém abre já não pesavam; o ganho real vem de a tela oculta não abrir por engano (várias carregam o histórico de vendas inteiro) e do selo da Auditoria. Não medido no navegador. Ideia ainda NÃO feita: soltar o histórico de vendas da memória mais cedo (`gcTime` de `['sales']`).
+
+### Cópia de segurança automática do banco (2026-11-30)
+
+- **Migration `0117_backup_automatico`** (JÁ aplicada em produção; testada: 58 tabelas copiadas sem erro, contagens idênticas, restauração simulada ok; ~70 MB). `public.executar_backup_diario()` roda às 02:30 UTC (cron `backup-diario`) — **antes** de `remove-inactive-collaborators` (03:00) e `archive-old-sales-daily` (06:00) — e copia `public`/`pvapp`/`rele` para os esquemas `backup_diario` (7 posições `_d1.._d7`), `backup_mensal` (3 últimos meses) e `backup_manual` (`public.backup_manual('rotulo', array['tabela'])`, some em 45 dias). Esquemas sem acesso pela API. Cron `limpar-historico-cron` guarda só 7 dias de `cron.job_run_details`.
+- **Regra para migração perigosa**: antes de qualquer migração/rotina que apague ou reescreva dados, rodar `select public.backup_manual('antes_x', array[...])`. Guia de restauração em `supabase/BACKUP.md`. Tela ADM > Backup mostra "Última" cópia (`useLastAutoBackup`).
+- Backup automático NÃO cobre `auth` nem Storage (fotos) — ficam só no backup diário do Supabase.

@@ -2174,6 +2174,7 @@ export type Database = {
         Args: { new_username: string }
         Returns: undefined
       }
+      ultimo_backup_automatico: { Args: never; Returns: string }
     }
     Enums: {
       [_ in never]: never
