@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Suspense, lazy, useState } from 'react';
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { isScreenHidden } from '../../lib/business/hiddenScreens';
+import { useHiddenScreens } from '../../lib/useHiddenScreens';
 import { useAuth } from '../../auth/AuthContext';
 import { BackButton } from '../../components/BackButton';
 import { ConquistaCelebrationHost } from '../../components/ConquistaCelebration';
@@ -82,6 +84,7 @@ export function MobileAdminShell() {
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
+  const hiddenScreens = useHiddenScreens();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pwMenuOpen, setPwMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -204,6 +207,10 @@ export function MobileAdminShell() {
             reasoning as the desktop AppShell. */}
         <ErrorBoundary key={location.pathname}>
         <Suspense fallback={<PageLoading />}>
+          {isScreenHidden(location.pathname, hiddenScreens) ? (
+            // Tela oculta em Configurações: volta ao Início sem nem montar a tela.
+            <Navigate to="/" replace />
+          ) : (
           <Routes>
             <Route path="/" element={<MobileInicioPage />} />
             <Route path="/ranking" element={<MobileRankingPage />} />
@@ -240,6 +247,7 @@ export function MobileAdminShell() {
             <Route path="/tutoriais" element={<TutoriaisPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
+          )}
         </Suspense>
         </ErrorBoundary>
       </main>

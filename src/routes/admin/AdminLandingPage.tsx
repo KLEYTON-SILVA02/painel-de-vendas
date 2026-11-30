@@ -22,6 +22,8 @@ import {
 import { classifyProductTier } from '../../lib/business/classification';
 import { buildClassificationInputs } from '../../lib/mappers';
 import { useBrandKeywords, useCatalog, useDistinctProductsInSales, useExclusiveBrands, useProducts } from '../../lib/queries';
+import { isLinkHidden } from '../../lib/business/hiddenScreens';
+import { useHiddenScreens } from '../../lib/useHiddenScreens';
 
 // Ported 1:1 from legacy/index-original.html — ADMIN_SUBS + .admin-menu-grid
 // / .admin-card-btn, later extended with Ícones (Gerenciamento de Ícones).
@@ -61,14 +63,16 @@ const ADMIN_CARDS = [
  * used to do) — just without downloading every sale row to compute a badge
  * number. This was by far the heaviest query on the screen every admin
  * opens first, and a real contributor to the store's Supabase bandwidth use. */
-function usePendingClassificationCount(): number | undefined {
-  const { data: distinctProducts } = useDistinctProductsInSales();
+function usePendingClassificationCount(enabled: boolean): number | undefined {
+  // Auditoria oculta = o selo de pendentes não aparece, então nem busca a lista de
+  // produtos vendidos para calcular (uma das consultas mais pesadas desta tela).
+  const { data: distinctProducts } = useDistinctProductsInSales(enabled);
   const { data: catalog } = useCatalog();
   const { data: products } = useProducts();
   const { data: brandKeywords } = useBrandKeywords();
   const { data: exclusiveBrands } = useExclusiveBrands();
   return useMemo(() => {
-    if (!distinctProducts || !catalog || !products || !brandKeywords || !exclusiveBrands) return undefined;
+    if (!enabled || !distinctProducts || !catalog || !products || !brandKeywords || !exclusiveBrands) return undefined;
     const inputs = buildClassificationInputs(catalog, products, brandKeywords, exclusiveBrands);
     const pending = new Set<string>();
     distinctProducts.forEach((p) => {
@@ -77,15 +81,16 @@ function usePendingClassificationCount(): number | undefined {
       if (!especifico) pending.add(p.produto.toLowerCase());
     });
     return pending.size;
-  }, [distinctProducts, catalog, products, brandKeywords, exclusiveBrands]);
+  }, [enabled, distinctProducts, catalog, products, brandKeywords, exclusiveBrands]);
 }
 
 export function AdminLandingPage() {
-  const pendingCount = usePendingClassificationCount();
+  const hiddenScreens = useHiddenScreens();
+  const pendingCount = usePendingClassificationCount(!isLinkHidden('/admin/auditoria', hiddenScreens));
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 'clamp(6px, 2vw, 12px)' }}>
-      {ADMIN_CARDS.map((c) => {
+      {ADMIN_CARDS.filter((c) => !isLinkHidden(c.to, hiddenScreens)).map((c) => {
         const badge = c.to === '/admin/auditoria' ? pendingCount : undefined;
         return (
           <Link

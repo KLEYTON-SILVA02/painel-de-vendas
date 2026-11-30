@@ -3,6 +3,8 @@ import { NavLink } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useCategoryLabelMap } from '../lib/business/categoryLabels';
 import { useCategoryTypes, useStoreSettings } from '../lib/queries';
+import { isLinkHidden } from '../lib/business/hiddenScreens';
+import { useHiddenScreens } from '../lib/useHiddenScreens';
 import './Sidebar.css';
 import { FunctionIcon } from './icons/FunctionIcon';
 import {
@@ -137,6 +139,8 @@ export function Sidebar({
   // por link direto e todo o resto (classificação, metas, comissão)
   // continua funcionando igual.
   const hiddenCategories = storeSettings?.hidden_categories ?? [];
+  // Telas ocultas em Configurações > Ocultar telas (hidden_screens): somem do menu.
+  const hiddenScreens = useHiddenScreens();
   const bioCategory = (categoryTypes ?? []).find((c) => c.chave === 'biosintetica');
   // DSM (Desconto Só Meu) — mesmo padrão de rota dedicada da BIOSINTÉTICA,
   // mas com o botão de "ocultar" pedido desde a Fase 1 (ver Importar
@@ -216,7 +220,7 @@ export function Sidebar({
           const label = (key: string, fallback: string) => categoryLabels[key as keyof typeof categoryLabels] ?? fallback;
           return (
             <div key={g}>
-              {CAT_NAV.filter((c) => c.grupo === g && !hiddenCategories.includes(c.key)).map((c) => (
+              {CAT_NAV.filter((c) => c.grupo === g && !hiddenCategories.includes(c.key) && !isLinkHidden(c.to, hiddenScreens)).map((c) => (
                 <NavLink
                   key={c.key}
                   to={c.to}
@@ -262,7 +266,7 @@ export function Sidebar({
                     <span className="sb-label">{c.nome}</span>
                   </NavLink>
                 ))}
-              {g === 'Programas' && (
+              {g === 'Programas' && !isLinkHidden(TUTORIAIS_NAV_ITEM.to, hiddenScreens) && (
                 <NavLink
                   to={TUTORIAIS_NAV_ITEM.to}
                   end={TUTORIAIS_NAV_ITEM.end}

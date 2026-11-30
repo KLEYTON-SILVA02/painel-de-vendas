@@ -1780,6 +1780,7 @@ export type Database = {
           cor_destaque: string
           feriados_datas: string[]
           hidden_categories: string[]
+          hidden_screens: string[]
           horario: Json
           meta_geral_fallback: number
           modelo_ranking: string
@@ -1799,6 +1800,7 @@ export type Database = {
           cor_destaque?: string
           feriados_datas?: string[]
           hidden_categories?: string[]
+          hidden_screens?: string[]
           horario?: Json
           meta_geral_fallback?: number
           modelo_ranking?: string
@@ -1818,6 +1820,7 @@ export type Database = {
           cor_destaque?: string
           feriados_datas?: string[]
           hidden_categories?: string[]
+          hidden_screens?: string[]
           horario?: Json
           meta_geral_fallback?: number
           modelo_ranking?: string
