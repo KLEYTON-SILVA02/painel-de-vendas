@@ -182,8 +182,9 @@ function HiddenScreensCard() {
     update.mutate({ hidden_screens: next });
   }
 
+  // Só as telas da área ADM moram aqui; Ranking/Dinâmicas/Conquistas/UVC/Tutoriais
+  // se ocultam do menu em ADM > Nomes das Categorias.
   const grupos: { titulo: string; itens: HideableScreen[] }[] = [
-    { titulo: 'Menu lateral', itens: HIDEABLE_SCREENS.filter((x) => x.grupo === 'menu') },
     { titulo: 'Área ADM', itens: HIDEABLE_SCREENS.filter((x) => x.grupo === 'adm') },
   ];
 
@@ -202,7 +203,7 @@ function HiddenScreensCard() {
         )}
       </div>
       <p className="text-xs text-slate-500 mb-3">
-        Telas que você não usa somem do menu e abrem direto no Início. Nada é apagado — desmarque para voltar.
+        Telas da área ADM que você não usa somem dos cards e o endereço abre direto o Início. Nada é apagado — desmarque para voltar.
       </p>
       <div className="flex flex-col gap-3">
         {grupos.map((g) => (
@@ -231,7 +232,7 @@ function HiddenScreensCard() {
         ))}
       </div>
       <p className="text-[11px] text-slate-600 mt-3">
-        Sempre visíveis: Início, ADM, Importar, Configurações e Suporte. As categorias (Dermo, Chip…) se ocultam em ADM &gt; Nomes das Categorias.
+        Sempre visíveis: Início, ADM, Importar, Configurações e Suporte. Categorias, Ranking, Dinâmicas, Conquistas, UVC e Tutoriais se ocultam do menu em ADM &gt; Nomes das Categorias.
       </p>
     </div>
   );

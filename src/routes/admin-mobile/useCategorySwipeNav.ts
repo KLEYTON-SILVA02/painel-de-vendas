@@ -80,7 +80,7 @@ export function useCategorySwipeNav() {
     const hidden = storeSettings?.hidden_categories ?? [];
     const bioCategory = (categoryTypes ?? []).find((c) => c.chave === 'biosintetica');
     const dsmCategory = (categoryTypes ?? []).find((c) => c.chave === 'dsm');
-    const extraCategories = (categoryTypes ?? []).filter((c) => c.chave !== 'biosintetica' && c.chave !== 'dsm');
+    const extraCategories = (categoryTypes ?? []).filter((c) => c.chave !== 'biosintetica' && c.chave !== 'dsm' && c.ativo);
     return [
       '/',
       ...FIXED_CATEGORY_ROUTES.filter((c) => !hidden.includes(c.key)).map((c) => c.to),

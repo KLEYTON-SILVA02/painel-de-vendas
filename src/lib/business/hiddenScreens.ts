@@ -1,11 +1,16 @@
-// Telas do ADM que a loja pode ocultar (Configurações > Ocultar telas,
-// store_settings.hidden_screens). Ocultar = sai do menu lateral e dos cards do ADM,
-// e o endereço da tela volta para o Início. Nenhum dado é apagado.
+// Telas que a loja pode ocultar (store_settings.hidden_screens). Duas famílias:
+//  - grupo 'menu' (Ranking, Dinâmicas, Conquistas, UVC, Tutoriais): escolhidas em
+//    ADM > Nomes das Categorias, junto das categorias. Ocultar tira SÓ o atalho do
+//    menu lateral — a tela continua abrindo por qualquer outro caminho.
+//  - grupo 'adm' (Colaboradores, Produtos, Auditoria…): escolhidas em Configurações >
+//    Ocultar telas. Ocultar tira o card da área ADM e faz o endereço voltar para o
+//    Início (a tela nem abre nem carrega dados).
+// Nenhum dado é apagado.
 //
 // Ficam FORA da lista (nunca ocultáveis), para ninguém se trancar para fora:
 // Início, a tela ADM, Importar vendas, Configurações e a Área de Suporte.
 // (As categorias Dermo/Gen/MP/Merc/Levmel/Chip têm o próprio mecanismo,
-// hidden_categories, em ADM > Nomes das Categorias.)
+// hidden_categories, também em ADM > Nomes das Categorias.)
 
 export interface HideableScreen {
   key: string;
@@ -46,14 +51,22 @@ function pathMatches(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
 
-/** O endereço pertence a alguma tela oculta? */
+/** O endereço pertence a uma tela oculta que deve BLOQUEAR o acesso? Só a família
+ * 'adm' bloqueia; as do menu lateral só somem do menu (ver isMenuLinkHidden). */
 export function isScreenHidden(pathname: string, hidden: readonly string[]): boolean {
   if (hidden.length === 0) return false;
   const set = new Set(hidden);
-  return HIDEABLE_SCREENS.some((s) => set.has(s.key) && s.paths.some((p) => pathMatches(pathname, p)));
+  return HIDEABLE_SCREENS.some((s) => s.grupo === 'adm' && set.has(s.key) && s.paths.some((p) => pathMatches(pathname, p)));
 }
 
-/** O card/atalho que aponta para `to` está oculto? (mesma regra do endereço) */
+/** O card da área ADM que aponta para `to` está oculto? (mesma regra do endereço) */
 export function isLinkHidden(to: string, hidden: readonly string[]): boolean {
   return isScreenHidden(to, hidden);
+}
+
+/** O atalho do MENU LATERAL que aponta para `to` está oculto? Vale para as duas famílias. */
+export function isMenuLinkHidden(to: string, hidden: readonly string[]): boolean {
+  if (hidden.length === 0) return false;
+  const set = new Set(hidden);
+  return HIDEABLE_SCREENS.some((s) => set.has(s.key) && s.paths.some((p) => pathMatches(to, p)));
 }
