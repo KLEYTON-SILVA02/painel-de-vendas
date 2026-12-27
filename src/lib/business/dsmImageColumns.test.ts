@@ -62,9 +62,17 @@ describe('detectClientesColumnValues', () => {
   it('nunca confunde o próprio número da matrícula com a contagem de clientes', () => {
     const header = line([word('Clientes', 290, 310, 0)], 0);
     // Só a matrícula e um número perto da coluna "Clientes" — sem ruído de outras colunas.
-    const row = line([word('1234-FULANO', 0, 60, 20), word('10', 295, 305, 20)], 20);
+    const row = line([word('71234-FULANO', 0, 60, 20), word('10', 295, 305, 20)], 20);
     const result = detectClientesColumnValues(blocksFixture([header, row]));
-    expect(result.get('1234')).toBe(10);
+    expect(result.get('71234')).toBe(10);
+  });
+
+  it('ignora linhas cuja matrícula não começa com 7 (regra do relatório DSM)', () => {
+    const header = line([word('Clientes', 290, 310, 0)], 0);
+    const valida = line([word('70209751-ANGELICA', 0, 80, 20), word('74', 295, 305, 20)], 20);
+    const naoSete = line([word('10208345-DEIVESON', 0, 80, 40), word('32', 295, 305, 40)], 40);
+    const result = detectClientesColumnValues(blocksFixture([header, valida, naoSete]));
+    expect([...result.keys()]).toEqual(['70209751']);
   });
 
   it('devolve mapa vazio (nunca usa a coluna de % por engano) quando só reconhece "Clientes(%)", sem nenhum "Clientes" sozinho', () => {

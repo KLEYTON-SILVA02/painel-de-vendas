@@ -7,6 +7,9 @@
 //
 // Formato de cada linha esperado (mesmo do relatório usado na Fase 2):
 // "<matrícula>-<NOME>  <número de vendas>  <valor R$>  <número de clientes>"
+// — lê SOMENTE a Matrícula (sempre começa com 7), o Nome do funcionário e o
+// Número de Clientes; todas as outras colunas são ignoradas e linhas cuja
+// matrícula não comece com 7 são descartadas (ver DSM_MATRICULA_PREFIXO).
 // — a quantidade salva é sempre a coluna com o título "Número de Clientes"
 // no relatório original, não simplesmente "o último número da linha": o
 // mesmo relatório às vezes também mostra "Número de Clientes(%)" logo em
@@ -26,7 +29,22 @@ import { normalize } from './normalize';
 import { normalizeMatricula } from './parsing';
 
 const FOOTER_LINE_PATTERN = /\b(sub)?tota(l|is)\b/i;
-const NAO_IDENTIFICADO_PATTERN = /n[ãa]o\s+identificad/i;
+
+// Regra do relatório DSM (pedido do usuário, 2026-12-27): a matrícula de um
+// funcionário SEMPRE começa com 7. Só entram na conferência as linhas com
+// Matrícula (7…), Nome do funcionário e Número de Clientes; qualquer linha
+// cuja matrícula não comece com 7 (número solto, código de loja lido como
+// matrícula, dígito inicial mal lido, linha "NÃO IDENTIFICADO" sem matrícula)
+// é descartada, em vez de virar uma linha "não cadastrada" na conferência.
+// Mudar o prefixo aqui muda a regra nos três lugares que a usam (leitura por
+// texto, por nome e por coluna).
+export const DSM_MATRICULA_PREFIXO = '7';
+
+/** A matrícula (já com zeros à esquerda removidos, como o resto do sistema)
+ * começa com o prefixo do relatório DSM? Texto vazio nunca é válido. */
+export function isMatriculaDsmValida(matricula: string): boolean {
+  return normalizeMatricula(matricula).startsWith(DSM_MATRICULA_PREFIXO);
+}
 // Exportado — dsmImageColumns.ts (2ª análise, por posição/coluna) reusa
 // exatamente o mesmo reconhecimento de "início de linha de colaborador"
 // desta 1ª análise (por texto/regex), pra nunca haver duas definições do
@@ -154,8 +172,9 @@ function splitNameAndTrailingNumber(text: string): { nome: string; quantidade: n
 /** Parses every line of OCR (or manually pasted) text into candidate DSM
  * rows — one line at a time, independent of any table structure (there
  * isn't one once it's plain text). Lines that don't look like a
- * colaborador row (headers, "TOTAL...", blank lines, OCR noise) are
- * silently skipped rather than guessed at. */
+ * colaborador row (headers, "TOTAL...", blank lines, OCR noise, "NÃO
+ * IDENTIFICADO", or a matrícula that doesn't start with 7 — see
+ * DSM_MATRICULA_PREFIXO) are silently skipped rather than guessed at. */
 export function parseDsmImageLines(text: string): DsmImageLineMatch[] {
   const out: DsmImageLineMatch[] = [];
   const lines = text.split(/\r?\n/);
@@ -164,18 +183,13 @@ export function parseDsmImageLines(text: string): DsmImageLineMatch[] {
     if (!line || FOOTER_LINE_PATTERN.test(line)) continue;
 
     const m = line.match(MATRICULA_NAME_LINE);
-    if (m) {
-      const matriculaRaw = m[1];
-      const { nome, quantidade } = splitNameAndTrailingNumber(m[2]);
-      if (!nome) continue;
-      out.push({ lineRaw: line, matriculaRaw, matricula: normalizeMatricula(matriculaRaw), nome, quantidade });
-      continue;
-    }
-
-    if (NAO_IDENTIFICADO_PATTERN.test(line)) {
-      const { quantidade } = splitNameAndTrailingNumber(line);
-      out.push({ lineRaw: line, matriculaRaw: '', matricula: '', nome: 'NÃO IDENTIFICADO', quantidade });
-    }
+    if (!m) continue;
+    const matriculaRaw = m[1];
+    // Só matrícula começando com 7 (DSM_MATRICULA_PREFIXO) vira linha — o resto é descartado.
+    if (!isMatriculaDsmValida(matriculaRaw)) continue;
+    const { nome, quantidade } = splitNameAndTrailingNumber(m[2]);
+    if (!nome) continue;
+    out.push({ lineRaw: line, matriculaRaw, matricula: normalizeMatricula(matriculaRaw), nome, quantidade });
   }
   return out;
 }
@@ -212,7 +226,7 @@ export function parseDsmImageLinesByCollaboratorName(
     for (const colaborador of colaboradores) {
       const nomeTrim = colaborador.nome.trim();
       const matricula = normalizeMatricula(colaborador.matricula);
-      if (!nomeTrim || !matricula || alreadyMatched.has(matricula) || foundThisPass.has(matricula)) continue;
+      if (!nomeTrim || !isMatriculaDsmValida(matricula) || alreadyMatched.has(matricula) || foundThisPass.has(matricula)) continue;
       const normalizedNome = normalize(nomeTrim);
       const idx = normalizedLine.indexOf(normalizedNome);
       if (idx === -1) continue;
@@ -319,7 +333,7 @@ function findBestFuzzyNameMatch(
   for (const colaborador of colaboradores) {
     const nomeTrim = colaborador.nome.trim();
     const matricula = normalizeMatricula(colaborador.matricula);
-    if (!nomeTrim || !matricula || alreadyMatched.has(matricula) || foundThisPass.has(matricula)) continue;
+    if (!nomeTrim || !isMatriculaDsmValida(matricula) || alreadyMatched.has(matricula) || foundThisPass.has(matricula)) continue;
     const match = findNameFuzzyMatch(normalizedLine, normalize(nomeTrim));
     if (!match) continue;
     candidates.push({ colaborador, span: { start: match.start, end: match.end }, distance: match.distance });
@@ -430,9 +444,8 @@ export function computeDsmImageMatches(
  * era exatamente o pedido do usuário (2026-10-24) que não tinha sido
  * atendido: "as outras colunas... devem ser ignoradas" também no texto
  * capturado, não só no resultado final. Cada linha que esta função escreve
- * casa de novo com MATRICULA_NAME_LINE (ou NAO_IDENTIFICADO_PATTERN) sem
- * perdas — round-trip sem perdas pra quando o ADM reprocessa sem editar
- * nada. */
+ * casa de novo com MATRICULA_NAME_LINE sem perdas — round-trip sem perdas
+ * pra quando o ADM reprocessa sem editar nada. */
 export function buildCleanDsmImageText(matches: DsmImageLineMatch[]): string {
   return matches
     .map((m) => {

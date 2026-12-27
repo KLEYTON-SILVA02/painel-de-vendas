@@ -35,7 +35,7 @@
 // fluxo inteiro continua funcionando com a 1ª análise sozinha, exatamente
 // como antes dessas funções existirem.
 import type { Block } from 'tesseract.js';
-import { COUNT_TOKEN, correctOcrDigitConfusions, MATRICULA_NAME_LINE } from './dsmImageParse';
+import { COUNT_TOKEN, correctOcrDigitConfusions, isMatriculaDsmValida, MATRICULA_NAME_LINE } from './dsmImageParse';
 import { levenshteinDistance } from './levenshtein';
 import { normalizeMatricula } from './parsing';
 
@@ -162,7 +162,9 @@ function collectColumnCandidates(lines: OcrLine[], headerXCenter: number): { mat
   const out: { matricula: string; word: OcrWord }[] = [];
   for (const line of lines) {
     const match = MATRICULA_NAME_LINE.exec(line.text.trim());
-    if (!match) continue;
+    // Só linhas de funcionário de verdade (matrícula começando com 7) entram na
+    // leitura da coluna — mesma regra da 1ª análise (DSM_MATRICULA_PREFIXO).
+    if (!match || !isMatriculaDsmValida(match[1])) continue;
     const matriculaDigits = match[1];
     // Testa/lê a versão corrigida de confusões de OCR (correctOcrDigitConfusions,
     // dsmImageParse.ts) em vez da palavra bruta — mesmo caso da 1ª análise:
@@ -252,7 +254,7 @@ export function matchColumnLinesToRows(columnLines: { text: string; yCenter: num
   const lines = flattenLines(blocks);
   for (const line of lines) {
     const match = MATRICULA_NAME_LINE.exec(line.text.trim());
-    if (!match) continue;
+    if (!match || !isMatriculaDsmValida(match[1])) continue;
     const rowHeight = Math.max(line.bbox.y1 - line.bbox.y0, 1);
     const rowCenter = (line.bbox.y0 + line.bbox.y1) / 2;
     let best = columnLines[0];
