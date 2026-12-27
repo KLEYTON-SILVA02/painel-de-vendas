@@ -24,9 +24,35 @@ describe('parseDsmImageLines', () => {
     expect(row).toMatchObject({ matricula: '70003335', nome: 'JACOB JURANDIR DE LIMA TELES', quantidade: 145 });
   });
 
-  it('captures a NÃO IDENTIFICADO line with an empty matrícula', () => {
-    const [row] = parseDsmImageLines('NÃO IDENTIFICADO 1.626 31.000,16 7');
-    expect(row).toMatchObject({ matricula: '', nome: 'NÃO IDENTIFICADO', quantidade: 7 });
+  it('descarta a linha "NÃO IDENTIFICADO": não tem matrícula começando com 7 (regra do relatório DSM)', () => {
+    expect(parseDsmImageLines('NÃO IDENTIFICADO 1.626 31.000,16 7')).toEqual([]);
+  });
+
+  it('descarta linhas cuja matrícula NÃO começa com 7 e mantém as que começam', () => {
+    const text = [
+      '70208345-DEIVESON RAMOS PAIVA 1.540 56.955,35 126',
+      '10209751-ANGELICA CHRYSTINA DE FATIMA 900 30.000,10 74', // 7 inicial mal lido como 1
+      '81234567-FULANO DE TAL 10 100,00 3', // matrícula de outro formato
+      '2026-OUTRO TEXTO QUALQUER 5 50,00 2', // número solto seguido de traço
+    ].join('\n');
+    const rows = parseDsmImageLines(text);
+    expect(rows.map((r) => r.matricula)).toEqual(['70208345']);
+  });
+
+  it('aceita matrícula com zeros à esquerda quando, sem eles, ela começa com 7', () => {
+    const [row] = parseDsmImageLines('070208345-DEIVESON RAMOS PAIVA 1.540 56.955,35 126');
+    expect(row).toMatchObject({ matricula: '70208345', quantidade: 126 });
+  });
+
+  it('lê só Matrícula, Nome e Número de Clientes: ignora Loja, Data, Vendas, Valor e Clientes(%)', () => {
+    const [row] = parseDsmImageLines('567152 70209751-ANGELICA CHRYSTINA DE FATIMA 1.540 56.955,35 74 18,50%');
+    expect(row).toEqual({
+      lineRaw: '567152 70209751-ANGELICA CHRYSTINA DE FATIMA 1.540 56.955,35 74 18,50%',
+      matriculaRaw: '70209751',
+      matricula: '70209751',
+      nome: 'ANGELICA CHRYSTINA DE FATIMA',
+      quantidade: 74,
+    });
   });
 
   it('skips a totals line', () => {
@@ -86,8 +112,8 @@ describe('parseDsmImageLines', () => {
       '70003335-JACOB JURANDIR DE LIMA TELES 1.213 148.533,79 145',
     ].join('\n');
     const rows = parseDsmImageLines(text);
+    // "NÃO IDENTIFICADO" (sem matrícula começando com 7) não entra mais — ver DSM_MATRICULA_PREFIXO.
     expect(rows.map((r) => [r.matricula, r.quantidade])).toEqual([
-      ['', 7],
       ['70208345', 126],
       ['70209751', 166],
       ['70003335', 145],
@@ -172,6 +198,26 @@ describe('parseDsmImageLinesByCollaboratorName', () => {
   it('não casa por aproximação um nome completamente diferente (distância alta demais)', () => {
     const rows = parseDsmImageLinesByCollaboratorName('PESSOA TOTALMENTE DIFERENTE AQUI 50', colaboradores, new Set());
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe('parseDsmImageLinesByCollaboratorName: regra da matrícula 7', () => {
+  it('ignora colaborador cadastrado cuja matrícula não começa com 7 (ex.: Visitante), mesmo com o nome no texto', () => {
+    const colaboradores = [
+      { nome: 'VISITANTE DA LOJA', matricula: 'M0001' },
+      { nome: 'DEIVESON RAMOS PAIVA', matricula: '70208345' },
+    ];
+    const text = ['VISITANTE DA LOJA 10 100,00 4', 'DEIVESON RAMOS PAIVA 1.540 56.955,35 126'].join('\n');
+    const rows = parseDsmImageLinesByCollaboratorName(text, colaboradores, new Set());
+    expect(rows.map((r) => r.matricula)).toEqual(['70208345']);
+  });
+
+  it('recupera pelo nome quem teve o 7 inicial da matrícula mal lido (a linha da 1ª leitura é descartada)', () => {
+    const colaboradores = [{ nome: 'ANGELICA CHRYSTINA DE FATIMA', matricula: '70209751' }];
+    const text = '10209751-ANGELICA CHRYSTINA DE FATIMA 900 30.000,10 74';
+    const matches = computeDsmImageMatches(text, colaboradores, null);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ matricula: '70209751', quantidade: 74, matchedBy: 'nome' });
   });
 });
 
@@ -261,7 +307,8 @@ describe('detectDateInText', () => {
 
 describe('buildDsmReviewRowsFromImage', () => {
   it('applies the single chosen date to every row and resolves colaboradores by matrícula', () => {
-    const matches = parseDsmImageLines('70208345-DEIVESON RAMOS PAIVA 1.540 56.955,35 126\nNÃO IDENTIFICADO 1.626 31.000,16 7');
+    // 2ª linha: matrícula começando com 7 mas sem cadastro no sistema → collaboratorId null.
+    const matches = parseDsmImageLines('70208345-DEIVESON RAMOS PAIVA 1.540 56.955,35 126\n70999999-FULANO SEM CADASTRO 1.626 31.000,16 7');
     const byMatricula = new Map([['70208345', { id: 'collab-1' }]]);
     const rows = buildDsmReviewRowsFromImage(matches, '2026-09-23', byMatricula);
     expect(rows).toEqual([
