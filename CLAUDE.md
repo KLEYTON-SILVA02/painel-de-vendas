@@ -148,6 +148,14 @@ um estilo novo a cada tela.
 - Fluxo padrão de publicação (estabelecido nesta sessão): commit → rebase em `origin/main` → validar (`tsc --noEmit`, `vitest run`, `npm run build`) → push → abrir PR → aguardar checks (priorizando o da Vercel) → squash-merge.
 - O usuário pediu que, a partir de um certo ponto desta sessão, toda tarefa finalizada seja publicada automaticamente (commit/push/PR/merge) sem precisar perguntar, desde que validação (tsc/vitest/build) passe limpa.
 
+### Cloudflare Pages — hospedagem de reserva (2026-12-27)
+
+- Criada por causa da pausa da Vercel (limite do plano gratuito). Configuração: **Build command `npm run build:cloudflare`**, **Output `dist`**, variáveis `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` (as mesmas da Netlify), branch `main`.
+- `public/_headers` = mesmos cabeçalhos de segurança/cache de `vercel.json` e `netlify.toml` (mudou um, mudar os três). A Netlify também lê esse arquivo (valores idênticos, sem conflito).
+- `scripts/cloudflare-prepare.mjs` remove só `dist/404.html` (a cópia do build; `public/404.html` continua no repositório): com um 404.html na raiz a Cloudflare deixa de tratar o site como app de página única e devolve 404 em `/admin/...` no Ctrl+F5, e a regra `/* /index.html 200` do `_redirects` é ignorada. Testado localmente com `wrangler pages dev`: rotas 200, cabeçalhos e cache ok.
+- Efeito colateral aceito: um arquivo `/assets/...` que não existe devolve o index.html (200) em vez de 404.
+- Falta, quando o endereço `*.pages.dev` existir: adicioná-lo nas URLs permitidas do login do Supabase (precisa de autorização do usuário) e, se quiser o APK nele, trocar `server.url` em `capacitor.config.ts` (APK novo).
+
 ## Organização de novas funções administrativas: Área de Suporte vs. novo item no menu ADM
 
 O usuário quer evitar que funções de conta/configuração fiquem espalhadas pelo sistema. Isso **não é uma regra fixa** para aplicar automaticamente — é um critério de julgamento: quando eu for propor ou construir uma função nova que seja de **alta importância** e de natureza parecida com o que já vive na Área de Suporte (`src/routes/admin/SuportePage.tsx` — hoje: troca de senha, e-mail de recuperação, transferência de administração, Acesso Construtor), devo **sugerir ao usuário** colocá-la como um novo card dentro da Área de Suporte, em vez de criar automaticamente um item novo separado no menu/grid do ADM (`AdminLandingPage.tsx`). A decisão final de onde a função vai morar é sempre do usuário — eu só levanto a sugestão quando fizer sentido pelo critério acima.
