@@ -335,3 +335,17 @@ export async function dispatchTodaysImportNotifications(importId: string, hasTod
     // best-effort — see comment above
   }
 }
+
+/** Guarda o "retrato" do acumulado do dia para a timeline da Tela Inicial
+ * (migration 0118): chamada uma vez por importação, depois que todas as vendas
+ * foram gravadas. A timeline mostra, por planilha, só o que cresceu desde a
+ * planilha anterior — e para isso precisa saber o acumulado de cada momento.
+ * Best-effort: se falhar (ex.: banco sem a migration), a importação já
+ * concluída não deve virar erro. */
+export async function recordSalesTimelinePoint(importId: string): Promise<void> {
+  try {
+    await supabase.rpc('record_sales_timeline_point', { p_import_id: importId });
+  } catch {
+    // best-effort — see comment above
+  }
+}

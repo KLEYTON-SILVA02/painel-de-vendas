@@ -1699,6 +1699,48 @@ export type Database = {
           },
         ]
       }
+      sales_timeline_points: {
+        Row: {
+          captured_at: string
+          data_iso: string
+          id: string
+          import_id: string | null
+          store_id: string
+          totals: Json
+        }
+        Insert: {
+          captured_at?: string
+          data_iso: string
+          id?: string
+          import_id?: string | null
+          store_id: string
+          totals: Json
+        }
+        Update: {
+          captured_at?: string
+          data_iso?: string
+          id?: string
+          import_id?: string | null
+          store_id?: string
+          totals?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sales_timeline_points_import_id_fkey"
+            columns: ["import_id"]
+            isOneToOne: false
+            referencedRelation: "sales_imports"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sales_timeline_points_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       special_lists: {
         Row: {
           created_at: string
@@ -2134,6 +2176,7 @@ export type Database = {
       normalize_text: { Args: { input: string }; Returns: string }
       notify_admin_birthdays: { Args: never; Returns: undefined }
       remove_inactive_collaborators: { Args: never; Returns: undefined }
+      record_sales_timeline_point: { Args: { p_import_id: string }; Returns: number }
       resolve_admin_email: { Args: { p_username: string }; Returns: string }
       resolve_collaborator_email: {
         Args: { p_matricula: string }
