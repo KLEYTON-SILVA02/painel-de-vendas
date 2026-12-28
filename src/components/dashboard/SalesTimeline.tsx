@@ -14,9 +14,12 @@ import { fmtMoney } from '../../lib/format';
 // horário e valor em reais, por cima dos vizinhos. Assim planilhas que entram
 // perto uma da outra nunca precisam subir de fileira.
 
-const BALL = 28; // diâmetro da bolinha
-const OPEN_W = 108; // largura do card aberto
-const OPEN_H = 38; // altura do card aberto
+// Tamanhos de bolinha/card/letras = 40% maiores que a primeira versão (pedido do
+// usuário, 2026-12-28): SCALE mexe em tudo junto.
+const SCALE = 1.4;
+const BALL = Math.round(28 * SCALE); // diâmetro da bolinha (39)
+const OPEN_W = Math.round(108 * SCALE); // largura do card aberto (151)
+const OPEN_H = Math.round(38 * SCALE); // altura do card aberto (53)
 const ROW_H = OPEN_H + 4; // altura da faixa dos cards (cabe o card aberto sem cortar)
 const TRACK_PAD = OPEN_W / 2 + 2; // folga nas pontas para o card aberto da ponta não vazar da caixa
 const NEON = '#00f0ff';
@@ -143,13 +146,13 @@ export function SalesTimeline({ categoryLabel, unit, dayLabel, open, close, card
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: 1,
+                    gap: 2,
                     padding: 0,
                     cursor: 'pointer',
-                    borderRadius: isOpen ? 10 : BALL / 2,
-                    border: `1.5px solid ${color}99`,
+                    borderRadius: isOpen ? 14 : BALL / 2,
+                    border: `2px solid ${color}99`,
                     background: isOpen ? 'rgba(2,6,23,.97)' : '#0b1226',
-                    boxShadow: `0 0 ${isOpen ? 10 : 6}px ${color}40`,
+                    boxShadow: `0 0 ${isOpen ? 14 : 8}px ${color}40`,
                     color,
                     fontFamily: 'inherit',
                     lineHeight: 1,
@@ -160,11 +163,11 @@ export function SalesTimeline({ categoryLabel, unit, dayLabel, open, close, card
                 >
                   {isOpen ? (
                     <>
-                      <span style={{ fontSize: 10, fontWeight: 700, color: NEON }}>{c.label}</span>
-                      <span style={{ fontSize: 12, fontWeight: 800 }}>{fmtDelta(c.delta, unit)}</span>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: NEON }}>{c.label}</span>
+                      <span style={{ fontSize: 17, fontWeight: 800 }}>{fmtDelta(c.delta, unit)}</span>
                     </>
                   ) : (
-                    <span style={{ fontSize: 10, fontWeight: 800 }}>{formatTimelineBadge(c.delta, unit)}</span>
+                    <span style={{ fontSize: 14, fontWeight: 800 }}>{formatTimelineBadge(c.delta, unit)}</span>
                   )}
                 </button>
               );
