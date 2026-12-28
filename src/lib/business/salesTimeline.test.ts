@@ -3,6 +3,7 @@ import type { Horario } from './horario';
 import {
   buildTimelineCards,
   formatTimelineBadge,
+  formatTimelineTotal,
   hourTicks,
   storeHoursForDate,
   timelineCategoryFromRankFilter,
@@ -52,6 +53,17 @@ describe('buildTimelineCards', () => {
       ['14:00', 4800],
       ['20:30', 4500],
     ]);
+  });
+
+  it('guarda o total acumulado de cada planilha (botão Total)', () => {
+    const cards = buildTimelineCards(
+      [point('a', '11:00', { ALL: t(10000) }), point('b', '11:25', { ALL: t(21500) }), point('c', '20:00', { ALL: t(30000) })],
+      spec,
+      DAY,
+      open,
+      close,
+    );
+    expect(cards.map((c) => c.total)).toEqual([10000, 21500, 30000]);
   });
 
   it('posiciona cada card na barra entre abertura (0) e fechamento (1)', () => {
@@ -202,5 +214,25 @@ describe('formatTimelineBadge', () => {
     expect(formatTimelineBadge(2, true)).toBe('2');
     expect(formatTimelineBadge(0, true)).toBe('0');
     expect(formatTimelineBadge(1500, true)).toBe('1K');
+  });
+});
+
+describe('formatTimelineTotal', () => {
+  it('milhares com uma casa, truncando', () => {
+    expect(formatTimelineTotal(21500, false)).toBe('R$ 21,5K');
+    expect(formatTimelineTotal(10000, false)).toBe('R$ 10K');
+    expect(formatTimelineTotal(10999, false)).toBe('R$ 10,9K');
+  });
+  it('milhões com duas casas', () => {
+    expect(formatTimelineTotal(1_350_000, false)).toBe('R$ 1,35M');
+    expect(formatTimelineTotal(2_000_000, false)).toBe('R$ 2M');
+  });
+  it('abaixo de mil mostra o valor inteiro', () => {
+    expect(formatTimelineTotal(850, false)).toBe('R$ 850');
+    expect(formatTimelineTotal(0, false)).toBe('R$ 0');
+  });
+  it('unidades (Levmel/Chip)', () => {
+    expect(formatTimelineTotal(7, true)).toBe('7 un.');
+    expect(formatTimelineTotal(1500, true)).toBe('1,5K un.');
   });
 });
