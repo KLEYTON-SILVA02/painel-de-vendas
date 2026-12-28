@@ -46,6 +46,7 @@ import {
   compareDateAggregate,
   deleteSalesForDates,
   dispatchTodaysImportNotifications,
+  recordSalesTimelinePoint,
   findExistingImport,
   hashBytes,
   insertSalesInBatches,
@@ -476,6 +477,10 @@ export function ImportarPage() {
         importRow.id,
         rows.some((r) => r.data_iso === todayISO()),
       );
+      // Retrato do acumulado do dia para a timeline da Tela Inicial. Aguarda
+      // (é uma chamada curta) para a invalidação abaixo já enxergar o novo
+      // ponto; qualquer falha é engolida dentro da própria função.
+      if (rows.length > 0) await recordSalesTimelinePoint(importRow.id);
       setConfirmResult({
         count: insertedCount,
         invalidDate,
@@ -507,6 +512,7 @@ export function ImportarPage() {
         queryClient.invalidateQueries({ queryKey: ['mobile_category_totals'] }),
         queryClient.invalidateQueries({ queryKey: ['sales_month_totals'] }),
         queryClient.invalidateQueries({ queryKey: ['sales_imports'] }),
+        queryClient.invalidateQueries({ queryKey: ['sales_timeline'] }),
       ]);
     } catch (err) {
       setError(translateDbError(err));

@@ -5,6 +5,7 @@ import { HelpTip } from '../../components/HelpTip';
 import { BillingCycleClock } from '../../components/BillingCycleClock';
 import { useAuth } from '../../auth/AuthContext';
 import { DailyEvolutionChart, formatChartValue, type ChartCategoryKey } from '../../components/dashboard/DailyEvolutionChart';
+import { SalesTimeline } from '../../components/dashboard/SalesTimeline';
 import { useCategoryLabelMap } from '../../lib/business/categoryLabels';
 import { SemicircleGauge } from '../../components/SemicircleGauge';
 import { SidebarCalendarCard } from '../../components/SidebarCalendarCard';
@@ -16,6 +17,8 @@ import { RankingImageModal } from '../../components/ranking/RankingImageModal';
 import { RankingModeToggle } from '../../components/ranking/RankingModeToggle';
 import { CAT_KEYS, type CategoryKey } from '../../lib/business/classification';
 import { computeDsmSummary } from '../../lib/business/dsm';
+import { DIA_KEYS, DIA_LABELS, type Horario } from '../../lib/business/horario';
+import { buildTimelineCards, storeHoursForDate, timelineCategoryFromRankFilter, timelineDay } from '../../lib/business/salesTimeline';
 import { computeUvcSummary, fmtUvc } from '../../lib/business/uvc';
 import { computeDinamicaRanking, intersectDynamicPeriod } from '../../lib/business/dynamics';
 import {
@@ -43,6 +46,7 @@ import {
   useLastSalesImport,
   useMobileCategoryTotals,
   useSalesInRange,
+  useSalesTimelinePoints,
   useSpecialLists,
   useStore,
   useStoreBillingCycle,
@@ -441,6 +445,28 @@ export function DashboardPage() {
   const mode = modoDia ? 'dia' : 'mes';
   const proration = useMemo(() => goalProration(dashFrom, dashTo, modoGeral), [dashFrom, dashTo, modoGeral]);
   const rankFilterParams = resolveRankFilterParams(rankFilter, dashFrom, dashTo, dynamics ?? [], categoryLabels);
+
+  // Linha do tempo das vendas (abaixo do ranking): segue o mesmo filtro do
+  // ranking e mostra o dia filtrado (ou, num período maior, o último dia que
+  // já aconteceu). DSM/UVC não vêm das vendas, então ficam sem timeline.
+  const timelineSpec = timelineCategoryFromRankFilter(rankFilter);
+  const timelineDate = timelineDay(dashFrom, dashTo, todayISO());
+  const { data: timelinePoints, isLoading: timelineLoading, isError: timelineError } = useSalesTimelinePoints(timelineDate, !!timelineSpec);
+  const timelineHoursSettings = storeSettings?.horario as unknown as Horario | undefined;
+  const timelineFeriados = storeSettings?.feriados_datas;
+  const timelineHours = useMemo(
+    () => storeHoursForDate(timelineDate, timelineHoursSettings, timelineFeriados),
+    [timelineDate, timelineHoursSettings, timelineFeriados],
+  );
+  const timelineCards = useMemo(
+    () => (timelineSpec ? buildTimelineCards(timelinePoints ?? [], timelineSpec, timelineDate, timelineHours.open, timelineHours.close) : []),
+    [timelineSpec, timelinePoints, timelineDate, timelineHours],
+  );
+  const timelineDayLabel = useMemo(() => {
+    const [y, m, d] = timelineDate.split('-').map(Number);
+    const weekday = DIA_LABELS[DIA_KEYS[new Date(y, m - 1, d).getDay()]].slice(0, 3);
+    return `${weekday} ${fmtDateBR(timelineDate)}`;
+  }, [timelineDate]);
 
   // Store-wide grand total (Mercadoria Geral) for the selected dashFrom/
   // dashTo range — a single sum over the already-aggregated rows instead of
@@ -989,12 +1015,31 @@ export function DashboardPage() {
           </div>
         </div>
 
+        {/* Linha do tempo das vendas: um card por planilha importada no dia,
+            só com o valor que cresceu desde a planilha anterior (pedido do
+            usuário, 2026-12-27). Some em DSM/UVC (não vêm das vendas) e se a
+            tabela ainda não existir no banco (erro de leitura). */}
+        {timelineSpec && !timelineError && (
+          <div className="lg:col-start-1 lg:row-start-3 lg:col-span-2 min-w-0">
+            <SalesTimeline
+              categoryLabel={rankFilterParams.label}
+              unit={timelineSpec.unit}
+              dayLabel={timelineDayLabel}
+              open={timelineHours.open}
+              close={timelineHours.close}
+              cards={timelineCards}
+              isToday={timelineDate === todayISO()}
+              loading={timelineLoading}
+            />
+          </div>
+        )}
+
         {/* Evolução Diária now spans both columns — the champion cell that
             used to sit in row 3's right column moved to a small trophy
             button in AppShell's top header (see ChampionHeaderButton), so
             this chart stretches into the freed width instead of being
             capped at the left column's ~70%. */}
-        <div className="lg:col-start-1 lg:row-start-3 lg:col-span-2 min-w-0">
+        <div className="lg:col-start-1 lg:row-start-4 lg:col-span-2 min-w-0">
           <DailyEvolutionChart
             catKey={chartCategoryFromRankFilter(rankFilter)}
             salesData={salesData}
@@ -1011,7 +1056,7 @@ export function DashboardPage() {
         </div>
 
         {/* Vendas por Categoria also spans both columns, same reasoning. */}
-        <div className="lg:col-start-1 lg:row-start-4 lg:col-span-2 min-w-0 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+        <div className="lg:col-start-1 lg:row-start-5 lg:col-span-2 min-w-0 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <h3 className="text-cyan-400 font-semibold text-sm mb-3">Vendas por Categoria</h3>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5">
             {gaugeData.map((g) => (

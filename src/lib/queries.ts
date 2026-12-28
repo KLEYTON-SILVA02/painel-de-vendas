@@ -12,6 +12,7 @@ import { mapBioGroupGoal, mapClientServiceRecord, mapCollaborator, mapCommission
 import type { BulkDeletableTable } from './mutations';
 import { supabase } from './supabase';
 import type { DailyItensRow } from './business/uvc';
+import type { TimelinePoint } from './business/salesTimeline';
 import type { Tables } from '../types/database';
 
 type ProductRow = Tables<'products'>;
@@ -318,6 +319,29 @@ export function useLastSalesImport() {
         .maybeSingle();
       if (error) throw error;
       return data?.created_at ?? null;
+    },
+  });
+}
+
+/** Retratos do acumulado de vendas de UM dia, um por planilha importada (tabela
+ * sales_timeline_points, migration 0118) — alimentam a timeline da Tela
+ * Inicial. Qualquer membro da loja lê (mesma regra de `sales`). */
+export function useSalesTimelinePoints(dateISO: string, enabled = true) {
+  return useQuery({
+    queryKey: ['sales_timeline', dateISO],
+    enabled,
+    queryFn: async (): Promise<TimelinePoint[]> => {
+      const { data, error } = await supabase
+        .from('sales_timeline_points')
+        .select('id, captured_at, totals')
+        .eq('data_iso', dateISO)
+        .order('captured_at', { ascending: true });
+      if (error) throw error;
+      return (data ?? []).map((r) => ({
+        id: r.id,
+        capturedAt: r.captured_at,
+        totals: (r.totals ?? {}) as TimelinePoint['totals'],
+      }));
     },
   });
 }
