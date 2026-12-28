@@ -93,7 +93,7 @@ export function storeHoursForDate(
 }
 
 /** Distância mínima entre dois cards na mesma fileira, em fração da barra. */
-const MIN_GAP = 0.1;
+const MIN_GAP = 0.085;
 const MAX_LEVELS = 3;
 
 /** Monta os cards do dia para a categoria escolhida. `points` pode vir em
