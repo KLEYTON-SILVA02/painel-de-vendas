@@ -54,8 +54,6 @@ export interface TimelineCard {
   position: number;
   /** "14:00", ou "27/12 23:04" quando a planilha foi importada em outro dia que não o das vendas. */
   label: string;
-  /** Fileira (0, 1, 2…) para cards muito próximos não ficarem um em cima do outro. */
-  level: number;
 }
 
 function totalOf(point: TimelinePoint, spec: TimelineCategorySpec): number {
@@ -92,10 +90,6 @@ export function storeHoursForDate(
   return { open, close };
 }
 
-/** Distância mínima entre dois cards na mesma fileira, em fração da barra. */
-const MIN_GAP = 0.085;
-const MAX_LEVELS = 3;
-
 /** Monta os cards do dia para a categoria escolhida. `points` pode vir em
  * qualquer ordem. Retratos que não mudaram nada em relação ao anterior (vendas
  * totais iguais) são ignorados — são reenvios da mesma planilha. */
@@ -111,7 +105,6 @@ export function buildTimelineCards(
   const cards: TimelineCard[] = [];
   let prevAll = { v: 0, i: 0 };
   let prevValue = 0;
-  const lastAtLevel: number[] = [];
 
   sorted.forEach((point) => {
     const at = new Date(point.capturedAt);
@@ -133,11 +126,7 @@ export function buildTimelineCards(
     const time = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
     const label = sameDay ? time : `${pad2(at.getDate())}/${pad2(at.getMonth() + 1)} ${time}`;
 
-    let level = 0;
-    while (level < MAX_LEVELS - 1 && lastAtLevel[level] !== undefined && position - lastAtLevel[level] < MIN_GAP) level++;
-    lastAtLevel[level] = position;
-
-    cards.push({ id: point.id, at, delta, position, label, level });
+    cards.push({ id: point.id, at, delta, position, label });
   });
 
   return cards;
@@ -163,4 +152,18 @@ export function hourTicks(open: Date, close: Date): { hour: number; position: nu
 export function timelineDay(dashFrom: string, dashTo: string, todayISO: string): string {
   if (dashFrom === dashTo) return dashFrom;
   return dashTo > todayISO ? todayISO : dashTo;
+}
+
+/** Texto curto da bolinha (estado "fechado" do card): R$ 1.000 = "1K", 11.000 =
+ * "11K", 1 milhão = "1M". Só a parte inteira, sem arredondar para cima (10.999
+ * ainda é "10K"). Abaixo de R$ 1.000 vira "<1K" (e "0" quando não cresceu
+ * nada). Em unidades (Levmel/Chip) mostra o número como está até 999 e usa
+ * K/M acima disso. Negativo (correção do ADM) leva "-". */
+export function formatTimelineBadge(delta: number, unit: boolean): string {
+  const abs = Math.abs(delta);
+  const sign = delta < 0 ? '-' : '';
+  if (abs >= 1_000_000) return `${sign}${Math.floor(abs / 1_000_000)}M`;
+  if (abs >= 1_000) return `${sign}${Math.floor(abs / 1_000)}K`;
+  if (unit) return `${sign}${Math.floor(abs)}`;
+  return abs < 0.005 ? '0' : `${sign}<1K`;
 }

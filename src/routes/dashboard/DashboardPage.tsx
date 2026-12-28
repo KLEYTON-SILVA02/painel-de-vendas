@@ -1019,7 +1019,7 @@ export function DashboardPage() {
             só com o valor que cresceu desde a planilha anterior (pedido do
             usuário, 2026-12-27). Some em DSM/UVC (não vêm das vendas) e se a
             tabela ainda não existir no banco (erro de leitura). */}
-        {timelineSpec && !timelineError && (
+        {timelineSpec && !timelineError && storeSettings && (
           <div className="lg:col-start-1 lg:row-start-3 lg:col-span-2 min-w-0">
             <SalesTimeline
               categoryLabel={rankFilterParams.label}
