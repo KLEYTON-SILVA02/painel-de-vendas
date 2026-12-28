@@ -50,6 +50,8 @@ export interface TimelineCard {
   at: Date;
   /** Quanto cresceu desde a planilha anterior (R$ ou unidades). Pode ser negativo se o ADM corrigiu vendas para menos. */
   delta: number;
+  /** Total acumulado do dia (R$ ou unidades) no momento dessa planilha — o botão "Total" da timeline mostra este valor. */
+  total: number;
   /** Posição na barra, de 0 (abertura) a 1 (fechamento). Horários fora do expediente ficam presos nas pontas. */
   position: number;
   /** "14:00", ou "27/12 23:04" quando a planilha foi importada em outro dia que não o das vendas. */
@@ -126,7 +128,7 @@ export function buildTimelineCards(
     const time = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
     const label = sameDay ? time : `${pad2(at.getDate())}/${pad2(at.getMonth() + 1)} ${time}`;
 
-    cards.push({ id: point.id, at, delta, position, label });
+    cards.push({ id: point.id, at, delta, total: value, position, label });
   });
 
   return cards;
@@ -166,4 +168,23 @@ export function formatTimelineBadge(delta: number, unit: boolean): string {
   if (abs >= 1_000) return `${sign}${Math.floor(abs / 1_000)}K`;
   if (unit) return `${sign}${Math.floor(abs)}`;
   return abs < 0.005 ? '0' : `${sign}<1K`;
+}
+
+function trunc(n: number, decimals: number): string {
+  const f = 10 ** decimals;
+  return String(Math.floor(n * f) / f).replace('.', ',');
+}
+
+/** Texto curto do TOTAL acumulado (botão "Total" da timeline), mais preciso que
+ * a bolinha: milhares com 1 casa (21,5K) e milhões com 2 (1,35M), sempre
+ * truncando (nunca arredonda para cima). Em reais leva "R$"; em unidades
+ * (Levmel/Chip) leva "un.". */
+export function formatTimelineTotal(total: number, unit: boolean): string {
+  const abs = Math.abs(total);
+  const sign = total < 0 ? '-' : '';
+  const suffix = unit ? ' un.' : '';
+  const prefix = unit ? '' : 'R$ ';
+  if (abs >= 1_000_000) return `${sign}${prefix}${trunc(abs / 1_000_000, 2)}M${suffix}`;
+  if (abs >= 1_000) return `${sign}${prefix}${trunc(abs / 1_000, 1)}K${suffix}`;
+  return `${sign}${prefix}${trunc(abs, 0)}${suffix}`;
 }
