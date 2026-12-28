@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Horario } from './horario';
 import {
   buildTimelineCards,
+  formatTimelineBadge,
   hourTicks,
   storeHoursForDate,
   timelineCategoryFromRankFilter,
@@ -108,15 +109,18 @@ describe('buildTimelineCards', () => {
     expect(card.label).toBe('29/12 23:04');
   });
 
-  it('põe cards muito próximos em fileiras diferentes', () => {
+  it('cards próximos ficam todos na mesma linha, cada um na sua posição', () => {
     const cards = buildTimelineCards(
-      [point('a', '11:00', { ALL: t(10) }), point('b', '11:20', { ALL: t(20) }), point('c', '11:40', { ALL: t(30) }), point('d', '18:00', { ALL: t(40) })],
+      [point('a', '11:00', { ALL: t(10000, 90) }), point('b', '11:25', { ALL: t(14000, 120) }), point('c', '11:40', { ALL: t(15000, 130) })],
       spec,
       DAY,
       open,
       close,
     );
-    expect(cards.map((c) => c.level)).toEqual([0, 1, 2, 0]);
+    expect(cards.map((c) => c.label)).toEqual(['11:00', '11:25', '11:40']);
+    expect(cards[1].position).toBeGreaterThan(cards[0].position);
+    expect(cards[2].position).toBeGreaterThan(cards[1].position);
+    expect('level' in cards[0]).toBe(false);
   });
 
   it('sem retratos, sem cards', () => {
@@ -171,5 +175,32 @@ describe('hourTicks / timelineDay', () => {
     expect(timelineDay('2026-12-10', '2026-12-10', '2026-12-27')).toBe('2026-12-10');
     expect(timelineDay('2026-12-01', '2026-12-31', '2026-12-27')).toBe('2026-12-27');
     expect(timelineDay('2026-11-01', '2026-11-30', '2026-12-27')).toBe('2026-11-30');
+  });
+});
+
+describe('formatTimelineBadge', () => {
+  it('R$ 1.000 vira 1K, 10.000 vira 10K, 11.000 vira 11K (sem arredondar para cima)', () => {
+    expect(formatTimelineBadge(1000, false)).toBe('1K');
+    expect(formatTimelineBadge(10000, false)).toBe('10K');
+    expect(formatTimelineBadge(10999.99, false)).toBe('10K');
+    expect(formatTimelineBadge(11000, false)).toBe('11K');
+    expect(formatTimelineBadge(999000, false)).toBe('999K');
+  });
+  it('a partir de 1 milhão vira M', () => {
+    expect(formatTimelineBadge(1_000_000, false)).toBe('1M');
+    expect(formatTimelineBadge(2_350_000, false)).toBe('2M');
+  });
+  it('abaixo de R$ 1.000 mostra <1K, e 0 quando não cresceu', () => {
+    expect(formatTimelineBadge(850, false)).toBe('<1K');
+    expect(formatTimelineBadge(0, false)).toBe('0');
+  });
+  it('correção para menos leva sinal', () => {
+    expect(formatTimelineBadge(-2500, false)).toBe('-2K');
+    expect(formatTimelineBadge(-300, false)).toBe('-<1K');
+  });
+  it('unidades (Levmel/Chip) mostram o número; milhares viram K', () => {
+    expect(formatTimelineBadge(2, true)).toBe('2');
+    expect(formatTimelineBadge(0, true)).toBe('0');
+    expect(formatTimelineBadge(1500, true)).toBe('1K');
   });
 });

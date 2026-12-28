@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { hourTicks, type TimelineCard } from '../../lib/business/salesTimeline';
+import { formatTimelineBadge, hourTicks, type TimelineCard } from '../../lib/business/salesTimeline';
 import { fmtMoney } from '../../lib/format';
 
 // Linha do tempo das vendas do dia (Tela Inicial, entre o ranking e a Evolução
@@ -8,16 +8,17 @@ import { fmtMoney } from '../../lib/format';
 // a DashboardPage. Cada card = uma planilha importada; o valor dentro dele é
 // só o que cresceu desde a planilha anterior.
 //
-// Compacta de propósito (pedido do usuário): precisa caber no espaço que sobra
-// embaixo do ranking para ficar sempre visível na Tela Inicial, sem rolar.
-// Com 1 fileira de cards fica em ~105px; cada fileira extra (só aparece quando
-// duas planilhas entram muito perto uma da outra) soma ~38px.
+// Todos os cards ficam numa única linha, em cima da barra de tempo. Em repouso
+// cada um é uma bolinha com o valor resumido (1K, 11K, 1M); com o mouse por
+// cima (ou toque/foco no celular) a bolinha se abre no card completo, com
+// horário e valor em reais, por cima dos vizinhos. Assim planilhas que entram
+// perto uma da outra nunca precisam subir de fileira.
 
-const CARD_W = 104;
-const LEVEL_H = 38; // altura de uma fileira de cards (horário + caixa + respiro)
-const STEM_BASE = 6; // haste mínima entre o card e a barra
-const EMPTY_H = 26; // altura da faixa de cards quando ainda não há nenhuma planilha
-const TRACK_PAD = CARD_W / 2 + 2; // folga nas pontas para o card da ponta não vazar da caixa
+const BALL = 28; // diâmetro da bolinha
+const OPEN_W = 108; // largura do card aberto
+const OPEN_H = 38; // altura do card aberto
+const ROW_H = OPEN_H + 4; // altura da faixa dos cards (cabe o card aberto sem cortar)
+const TRACK_PAD = OPEN_W / 2 + 2; // folga nas pontas para o card aberto da ponta não vazar da caixa
 const NEON = '#00f0ff';
 const GREEN = '#14ff00';
 const ROSE = '#fb7185';
@@ -37,6 +38,8 @@ export interface SalesTimelineProps {
   isToday: boolean;
   /** Só para testes/prévia: fixa o "agora" em vez de usar o relógio. */
   nowOverride?: Date;
+  /** Só para testes/prévia: abre o card com esse id sem precisar do mouse. */
+  forceOpenId?: string;
   loading?: boolean;
 }
 
@@ -57,16 +60,16 @@ function useMinuteClock(active: boolean, override?: Date): Date | null {
   return override ?? now;
 }
 
-export function SalesTimeline({ categoryLabel, unit, dayLabel, open, close, cards, isToday, nowOverride, loading }: SalesTimelineProps) {
+export function SalesTimeline({ categoryLabel, unit, dayLabel, open, close, cards, isToday, nowOverride, forceOpenId, loading }: SalesTimelineProps) {
   const now = useMinuteClock(isToday, nowOverride);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const ticks = useMemo(() => hourTicks(open, close), [open, close]);
-  const maxLevel = cards.reduce((m, c) => Math.max(m, c.level), 0);
   const total = cards.reduce((a, c) => a + c.delta, 0);
   const span = close.getTime() - open.getTime();
   const nowPos = now && span > 0 ? (now.getTime() - open.getTime()) / span : null;
   const showNow = nowPos !== null && nowPos >= 0 && nowPos <= 1;
-  const cardsHeight = cards.length ? (maxLevel + 1) * LEVEL_H + STEM_BASE : EMPTY_H;
   const pct = (p: number) => `${(p * 100).toFixed(3)}%`;
+  const openId = forceOpenId ?? activeId;
 
   return (
     <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/60 px-3 py-2">
@@ -89,104 +92,83 @@ export function SalesTimeline({ categoryLabel, unit, dayLabel, open, close, card
 
       <div style={{ overflowX: 'auto', overflowY: 'hidden' }}>
         <div style={{ minWidth: 720, padding: `0 ${TRACK_PAD}px` }}>
-          <div style={{ position: 'relative', height: cardsHeight }}>
-            {cards.length === 0 && (
-              <p style={{ position: 'absolute', inset: 0, margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#64748b' }}>
-                {loading ? 'Carregando…' : 'Nenhuma planilha importada neste dia ainda.'}
-              </p>
-            )}
-            {/* Haste de cada card até a barra (atrás dos cards) */}
-            {cards.map((c) => (
-              <div
-                key={`stem-${c.id}`}
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: pct(c.position),
-                  bottom: 0,
-                  width: 1,
-                  height: STEM_BASE + c.level * LEVEL_H + 3,
-                  background: `${c.delta < 0 ? ROSE : GREEN}59`,
-                }}
-              />
-            ))}
-            {cards.map((c) => {
-              const color = c.delta < 0 ? ROSE : GREEN;
-              return (
+          {/* Faixa única: barra de tempo (abertura → fechamento) com as bolinhas em cima */}
+          <div style={{ position: 'relative', height: ROW_H }}>
+            <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 6, marginTop: -3, borderRadius: 999, background: '#1e293b' }}>
+              {showNow && (
                 <div
-                  key={c.id}
-                  title={`${c.label} — ${fmtDelta(c.delta, unit)} desde a planilha anterior`}
-                  style={{
-                    position: 'absolute',
-                    left: pct(c.position),
-                    bottom: STEM_BASE + c.level * LEVEL_H,
-                    width: CARD_W,
-                    transform: 'translateX(-50%)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                  }}
-                >
-                  <span style={{ fontSize: 10, fontWeight: 700, color: NEON, lineHeight: 1, marginBottom: 2 }}>{c.label}</span>
-                  <div
-                    style={{
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      padding: '3px 2px',
-                      textAlign: 'center',
-                      borderRadius: 8,
-                      border: `1px solid ${color}66`,
-                      background: 'rgba(2,6,23,.85)',
-                      boxShadow: `0 0 6px ${color}2e`,
-                      color,
-                      fontSize: 11,
-                      fontWeight: 800,
-                      lineHeight: 1.1,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {fmtDelta(c.delta, unit)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Barra de tempo: abertura → fechamento */}
-          <div style={{ position: 'relative', height: 6, borderRadius: 999, background: '#1e293b' }}>
-            {showNow && (
-              <div
-                aria-hidden="true"
-                style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: pct(nowPos), borderRadius: 999, background: 'linear-gradient(90deg, #00f0ff55, #a82bff88)' }}
-              />
-            )}
-            {cards.map((c) => (
-              <span
-                key={`dot-${c.id}`}
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: pct(c.position),
-                  top: '50%',
-                  width: 9,
-                  height: 9,
-                  transform: 'translate(-50%, -50%)',
-                  borderRadius: '50%',
-                  background: c.delta < 0 ? ROSE : NEON,
-                  boxShadow: `0 0 5px ${c.delta < 0 ? ROSE : NEON}`,
-                  border: '2px solid #0f172a',
-                }}
-              />
-            ))}
+                  aria-hidden="true"
+                  style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: pct(nowPos), borderRadius: 999, background: 'linear-gradient(90deg, #00f0ff55, #a82bff88)' }}
+                />
+              )}
+            </div>
             {showNow && (
               <span
                 aria-hidden="true"
                 title="Agora"
-                style={{ position: 'absolute', left: pct(nowPos), top: -3, bottom: -3, width: 2, transform: 'translateX(-50%)', background: AMBER, borderRadius: 2 }}
+                style={{ position: 'absolute', left: pct(nowPos), top: '50%', height: 18, marginTop: -9, width: 2, transform: 'translateX(-50%)', background: AMBER, borderRadius: 2 }}
               />
             )}
+            {cards.length === 0 && (
+              <p style={{ position: 'absolute', left: 0, right: 0, top: 0, margin: 0, textAlign: 'center', fontSize: 11, lineHeight: '14px', color: '#64748b' }}>
+                {loading ? 'Carregando…' : 'Nenhuma planilha importada neste dia ainda.'}
+              </p>
+            )}
+            {cards.map((c) => {
+              const color = c.delta < 0 ? ROSE : GREEN;
+              const isOpen = openId === c.id;
+              const full = `${c.label} — ${fmtDelta(c.delta, unit)}`;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={full}
+                  aria-label={`Planilha das ${full} desde a planilha anterior`}
+                  aria-expanded={isOpen}
+                  onMouseEnter={() => setActiveId(c.id)}
+                  onMouseLeave={() => setActiveId((cur) => (cur === c.id ? null : cur))}
+                  onFocus={() => setActiveId(c.id)}
+                  onBlur={() => setActiveId((cur) => (cur === c.id ? null : cur))}
+                  onClick={() => setActiveId((cur) => (cur === c.id ? null : c.id))}
+                  style={{
+                    position: 'absolute',
+                    left: pct(c.position),
+                    top: '50%',
+                    width: isOpen ? OPEN_W : BALL,
+                    height: isOpen ? OPEN_H : BALL,
+                    transform: 'translate(-50%, -50%)',
+                    zIndex: isOpen ? 30 : 1,
+                    boxSizing: 'border-box',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 1,
+                    padding: 0,
+                    cursor: 'pointer',
+                    borderRadius: isOpen ? 10 : BALL / 2,
+                    border: `1.5px solid ${color}99`,
+                    background: isOpen ? 'rgba(2,6,23,.97)' : '#0b1226',
+                    boxShadow: `0 0 ${isOpen ? 10 : 6}px ${color}40`,
+                    color,
+                    fontFamily: 'inherit',
+                    lineHeight: 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    transition: 'width .14s ease, height .14s ease, border-radius .14s ease',
+                  }}
+                >
+                  {isOpen ? (
+                    <>
+                      <span style={{ fontSize: 10, fontWeight: 700, color: NEON }}>{c.label}</span>
+                      <span style={{ fontSize: 12, fontWeight: 800 }}>{fmtDelta(c.delta, unit)}</span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: 10, fontWeight: 800 }}>{formatTimelineBadge(c.delta, unit)}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Régua de horas */}
