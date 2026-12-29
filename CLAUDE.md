@@ -266,11 +266,12 @@ Pedido do usuário: uma varredura automática, 1h depois do fechamento de cada l
 - Ocultar **Auditoria** também desliga a consulta pesada do selo de pendentes na tela ADM (`usePendingClassificationCount(enabled)`).
 - Honestidade sobre memória: telas `lazy` que ninguém abre já não pesavam; o ganho real vem de a tela oculta não abrir por engano (várias carregam o histórico de vendas inteiro) e do selo da Auditoria. Não medido no navegador. Ideia ainda NÃO feita: soltar o histórico de vendas da memória mais cedo (`gcTime` de `['sales']`).
 
-### Cópia de segurança automática do banco (2026-11-30)
+### Cópia de segurança automática do banco — DESLIGADA (2026-12-29)
 
-- **Migration `0117_backup_automatico`** (JÁ aplicada em produção; testada: 58 tabelas copiadas sem erro, contagens idênticas, restauração simulada ok; ~70 MB). `public.executar_backup_diario()` roda às 02:30 UTC (cron `backup-diario`) — **antes** de `remove-inactive-collaborators` (03:00) e `archive-old-sales-daily` (06:00) — e copia `public`/`pvapp`/`rele` para os esquemas `backup_diario` (7 posições `_d1.._d7`), `backup_mensal` (3 últimos meses) e `backup_manual` (`public.backup_manual('rotulo', array['tabela'])`, some em 45 dias). Esquemas sem acesso pela API. Cron `limpar-historico-cron` guarda só 7 dias de `cron.job_run_details`.
-- **Regra para migração perigosa**: antes de qualquer migração/rotina que apague ou reescreva dados, rodar `select public.backup_manual('antes_x', array[...])`. Guia de restauração em `supabase/BACKUP.md`. Tela ADM > Backup mostra "Última" cópia (`useLastAutoBackup`).
-- Backup automático NÃO cobre `auth` nem Storage (fotos) — ficam só no backup diário do Supabase.
+- **Incidente 29/12/2026**: o disco de 2 GB do Supabase encheu (dados ~560 MB + ~1,2 GB de registro de gravação) e o banco ficou só em leitura; login do site e do APK falhou (erro 522 por horas). Causas: as 7 cópias diárias de `sales` (~34 MB cada, `backup_diario.sales_d1..d7`) + a rotina `archive-old-sales-daily` (job 2), que **falhou 51 dias seguidos (desde 21/10) com "server restarted"**: ao apagar vendas, o gatilho `sales_category_totals_daily_sync` roda **por linha** e refaz o subtotal do dia/colaborador lendo as vendas restantes — apagar ~145 mil de uma vez = trabalho gigante + muito registro de gravação.
+- **Estado atual (decidido com o usuário)**: jobs 2 (`archive-old-sales-daily`) e 44 (`backup-diario`) estão **desativados** (`active=false`, definições mantidas); as cópias `backup_diario.sales_d*`, `backup_mensal.sales_*` e `cron.job_run_details` foram esvaziadas (TRUNCATE). **O usuário não quer backups internos — não reativar.** `public.executar_backup_diario()`/`backup_manual()` e as cópias de `products`/`catalog` continuam no banco, sem uso. Tela ADM > Backup só oferece "Exportar backup" (arquivo).
+- **Regra para apagar muitas vendas**: nunca com o gatilho por linha ligado e em bloco único. Usar `set local session_replication_role = 'replica'` (testado: 1.167 linhas em 0,4 s, subtotais intactos) e apagar os subtotais antigos à parte, em lotes por dia.
+- Backup do Supabase (`auth`/Storage) segue só no backup diário da própria plataforma.
 
 ### DSM por imagem — só matrícula 7 (2026-12-27)
 
