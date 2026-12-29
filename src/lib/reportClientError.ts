@@ -43,6 +43,25 @@ async function sendReport(message: string, stack: string | null, url: string) {
   });
 }
 
+/** Texto legível de uma "promessa rejeitada". Erros do Supabase NÃO são `Error`: são objetos
+ * `{ message, code, details, hint }` — `String(obj)` dava "[object Object]" e escondia a causa. */
+export function describeRejection(reason: unknown): string {
+  if (reason instanceof Error) return reason.message;
+  if (reason && typeof reason === 'object') {
+    const r = reason as Record<string, unknown>;
+    const parts = [r.message, typeof r.code === 'string' && r.code ? `código ${r.code}` : null, r.details, r.hint].filter(
+      (v): v is string => typeof v === 'string' && v.length > 0,
+    );
+    if (parts.length > 0) return parts.join(' | ');
+    try {
+      return JSON.stringify(reason).slice(0, 500);
+    } catch {
+      // objeto circular: cai no texto padrão abaixo
+    }
+  }
+  return String(reason);
+}
+
 export function installClientErrorReporter() {
   window.addEventListener('error', (event) => {
     void sendReport(event.message || 'Erro desconhecido', event.error?.stack ?? null, window.location.href);
@@ -50,7 +69,7 @@ export function installClientErrorReporter() {
 
   window.addEventListener('unhandledrejection', (event) => {
     const reason = event.reason;
-    const message = reason instanceof Error ? reason.message : String(reason);
+    const message = describeRejection(reason);
     const stack = reason instanceof Error ? (reason.stack ?? null) : null;
     void sendReport(`Promise rejeitada: ${message}`, stack, window.location.href);
   });
