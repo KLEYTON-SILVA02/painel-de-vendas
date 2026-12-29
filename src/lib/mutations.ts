@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { addDaysISO, type BillingCycleType, BILLING_CYCLE_DAYS } from './business/billingCycle';
 import type { CategoryKey, GoalCategoryKey } from './business/classification';
 import { todayISO } from './dateRange';
+import { chunk, runLimited, withRetry } from './business/batch';
 import { normalize } from './business/normalize';
 import { normalizeMatricula } from './business/parsing';
 import { updateOwnCollaboratorPhoto, updateOwnCollaboratorUsername } from './collaborators';
@@ -809,199 +810,253 @@ export function useBulkDeleteTable(table: BulkDeletableTable, invalidateKey: str
  * (both fully in memory via useCatalog()/useSales(), no extra fetch) to
  * resolve which rows change, and chunks the sales update same as every
  * other bulk mutation in this file. */
+export interface ReclassifyVars {
+  produtos: string[];
+  categoria: CategoryKey;
+  catalog: { id: string; nome: string; codigo?: string | null; categoria?: string | null }[];
+  sales: { id: string; produto: string; dataISO?: string | null; codigo?: string | null; grupo?: string | null }[];
+  /** Optional — when set, the retroactive `sales.grupo` update only
+   * touches sales within this window instead of the product's entire
+   * history (the `catalog` upsert above still always applies store-
+   * wide, so future imports keep classifying correctly regardless). */
+  dateRange?: { from?: string; to?: string };
+  /** Tags a newly-inserted catalog row's origin — 'manual' (default,
+   * every existing caller) for a human-picked reclassification,
+   * 'substancia' for the Genéricos "Substâncias" scan (ProdutosPage),
+   * so its isolated tab can list those rows separately. Only applies to
+   * the insert branch below — a product that already has a catalog row
+   * keeps that row's original origem untouched, so a manually-curated
+   * entry is never silently relabeled by a later substance match. */
+  origem?: 'manual' | 'substancia';
+  /** Avisa o andamento (passos feitos / total) — a Auditoria mostra "Aplicando… 3 de 9". */
+  onProgress?: (feitos: number, total: number) => void;
+}
+
+/** Miolo da reclassificação em massa (separado do hook para poder ser testado sem React). */
+export async function reclassifyProdutosRun(qc: QueryClient, storeId: string | undefined, vars: ReclassifyVars): Promise<number> {
+  const { produtos, categoria, catalog, sales, dateRange, origem = 'manual', onProgress } = vars;
+  if (!storeId) throw new Error('store not loaded');
+
+  // Cada produto uma vez só (por nome normalizado). Nome em branco não casa com
+  // nada e antes virava uma linha vazia no catálogo — agora é ignorado.
+  const nomes: string[] = [];
+  const vistos = new Set<string>();
+  for (const nome of produtos) {
+    const n = normalize(nome);
+    if (!n || vistos.has(n)) continue;
+    vistos.add(n);
+    nomes.push(nome);
+  }
+  if (nomes.length === 0) return 0;
+
+  // Catálogo FRESCO antes de decidir "já existe / é novo". A tela passa o catálogo que
+  // tinha na memória; se uma gravação anterior ainda não tinha atualizado a tela (ou o
+  // botão foi clicado de novo), esse catálogo estava velho e o mesmo produto era
+  // inserido outra vez — foi assim que o catálogo da loja ganhou até 16 cópias do mesmo
+  // produto. Se a releitura falhar, segue com o que a tela tinha.
+  await qc.refetchQueries({ queryKey: ['catalog'], exact: true });
+  const freshCatalog = qc.getQueryData<typeof catalog>(['catalog']) ?? catalog;
+  const catalogByNorm = new Map<string, typeof catalog>();
+  for (const row of freshCatalog) {
+    const key = normalize(row.nome);
+    const bucket = catalogByNorm.get(key);
+    if (bucket) bucket.push(row);
+    else catalogByNorm.set(key, [row]);
+  }
+
+  // Biblioteca compartilhada por modelo_catalogo (PLANO B/MONITORAMENTO DE LOJAS).
+  const { data: storeRow } = await supabase.from('stores').select('modelo_catalogo').eq('id', storeId).single();
+  const modeloCatalogo = storeRow?.modelo_catalogo ?? null;
+
+  // Índice das vendas por nome normalizado, montado UMA vez (antes, cada produto
+  // percorria o histórico inteiro normalizando cada venda).
+  const salesByNorm = new Map<string, typeof sales>();
+  for (const s of sales) {
+    const key = normalize(s.produto);
+    const bucket = salesByNorm.get(key);
+    if (bucket) bucket.push(s);
+    else salesByNorm.set(key, [s]);
+  }
+
+  const historico: {
+    store_id: string;
+    nome: string;
+    nome_normalizado: string;
+    codigo: string | null;
+    categoria_de: string | null;
+    categoria_para: CategoryKey;
+    origem: 'manual' | 'substancia';
+  }[] = [];
+  const idsSoCategoria: string[] = []; // linhas que só precisam trocar a categoria
+  const patchesComCodigo: { id: string; codigo: string }[] = []; // trocam a categoria e ganham o código
+  const novasLinhas: { store_id: string; nome: string; codigo: string | null; categoria: CategoryKey; origem: 'manual' | 'substancia' }[] = [];
+  const biblioteca: { modelo_catalogo: string; nome: string; nome_normalizado: string; categoria: CategoryKey }[] = [];
+  const bibliotecaCodigos: { n: string; codigo: string }[] = [];
+
+  for (const nome of nomes) {
+    const n = normalize(nome);
+
+    // Código do produto (pedido do usuário, 2026-11-01): o catálogo guarda o código que a
+    // própria planilha de vendas traz — o mais frequente entre as vendas deste nome.
+    const codigoCounts = new Map<string, number>();
+    const grupoCounts = new Map<string, number>();
+    for (const s of salesByNorm.get(n) ?? []) {
+      const c = (s.codigo ?? '').trim();
+      if (c) codigoCounts.set(c, (codigoCounts.get(c) ?? 0) + 1);
+      if (s.grupo) grupoCounts.set(s.grupo, (grupoCounts.get(s.grupo) ?? 0) + 1);
+    }
+    let codigo: string | null = null;
+    let melhorContagem = 0;
+    codigoCounts.forEach((count, c) => {
+      if (count > melhorContagem) {
+        melhorContagem = count;
+        codigo = c;
+      }
+    });
+
+    // TODAS as linhas com esse nome (não só a primeira): havendo cópias antigas com
+    // categorias diferentes, a primeira da ordem vencia e a escolha nova parecia "não pegar".
+    const existentes = catalogByNorm.get(n) ?? [];
+
+    // Histórico (aba Reclassificados): onde o sistema tinha este produto ANTES.
+    // Catálogo manda (é o degrau 1 do motor); sem linha, vale a categoria mais comum
+    // nas vendas já gravadas. Só vira registro se a categoria muda de fato.
+    let categoriaDe: string | null = existentes[0]?.categoria ?? null;
+    if (!categoriaDe) {
+      let melhor = 0;
+      grupoCounts.forEach((count, g) => {
+        if (count > melhor) {
+          melhor = count;
+          categoriaDe = g;
+        }
+      });
+    }
+    if (categoriaDe !== categoria) {
+      historico.push({ store_id: storeId, nome, nome_normalizado: n, codigo, categoria_de: categoriaDe, categoria_para: categoria, origem });
+    }
+
+    if (existentes.length > 0) {
+      for (const row of existentes) {
+        // Só preenche o código se o catálogo ainda não tinha um — nunca sobrescreve.
+        if (codigo && !row.codigo) patchesComCodigo.push({ id: row.id, codigo });
+        else if (row.categoria !== categoria) idsSoCategoria.push(row.id);
+      }
+    } else {
+      novasLinhas.push({ store_id: storeId, nome, codigo, categoria, origem });
+    }
+
+    // Contribuição pra Biblioteca Compartilhada (melhor-esforço): quando a loja tem
+    // modelo_catalogo, toda classificação também contribui, pra outra loja do grupo
+    // consultar como sugestão. O código entra à parte e só se a biblioteca ainda não
+    // tinha um (nunca sobrescreve o que outra loja já contribuiu).
+    if (modeloCatalogo) {
+      biblioteca.push({ modelo_catalogo: modeloCatalogo, nome, nome_normalizado: n, categoria });
+      if (codigo) bibliotecaCodigos.push({ n, codigo });
+    }
+  }
+
+  // Tamanhos pensados nos limites do banco: lista de ids no endereço do pedido (100 ids
+  // ≈ 4 KB; 500 ≈ 18 KB, que muitos servidores recusam) e 8 s por pedido (cada linha da
+  // biblioteca dispara o espelhamento para as lojas irmãs, ~0,12 s cada).
+  const lotesCategoria = chunk(idsSoCategoria, 100);
+  const lotesNovas = chunk(novasLinhas, 50);
+  const lotesBiblioteca = chunk(biblioteca, 20);
+
+  const targets = new Set(nomes.map((p) => normalize(p)));
+  const ids = Array.from(targets)
+    .flatMap((t) => salesByNorm.get(t) ?? [])
+    .filter((s) => {
+      if (!dateRange) return true;
+      if (dateRange.from && (!s.dataISO || s.dataISO < dateRange.from)) return false;
+      if (dateRange.to && (!s.dataISO || s.dataISO > dateRange.to)) return false;
+      return true;
+    })
+    .map((s) => s.id);
+  const lotesVendas = chunk(ids, 100);
+
+  const total = lotesCategoria.length + patchesComCodigo.length + lotesNovas.length + lotesBiblioteca.length + lotesVendas.length || 1;
+  let feitos = 0;
+  const avancar = () => {
+    feitos += 1;
+    onProgress?.(feitos, total);
+  };
+  onProgress?.(0, total);
+
+  // 1) Vendas já gravadas (sales.grupo só é gravado na importação e nunca recalculado).
+  // Vem ANTES do catálogo de propósito: o produto só sai da lista de pendentes quando o
+  // catálogo é gravado (último passo). Se algo falhar aqui, ele continua na lista e basta
+  // tentar de novo — a regravação é idempotente e não deixa meia-gravação para trás.
+  await runLimited(lotesVendas, 3, async (lote) => {
+    await withRetry(async () => {
+      const { error } = await supabase.from('sales').update({ grupo: categoria }).in('id', lote);
+      if (error) throw error;
+    });
+    avancar();
+  });
+
+  // 2) Catálogo: trocar categoria (em lote), preencher código, inserir os novos (em lote).
+  await runLimited(lotesCategoria, 2, async (lote) => {
+    await withRetry(async () => {
+      const { error } = await supabase.from('catalog').update({ categoria }).in('id', lote);
+      if (error) throw error;
+    });
+    avancar();
+  });
+  await runLimited(patchesComCodigo, 4, async (p) => {
+    await withRetry(async () => {
+      const { error } = await supabase.from('catalog').update({ categoria, codigo: p.codigo }).eq('id', p.id);
+      if (error) throw error;
+    });
+    avancar();
+  });
+  // Inserção SEM nova tentativa automática: se a resposta se perdesse depois de gravar,
+  // repetir criaria linhas duplicadas. (Tentar de novo pelo botão é seguro: o catálogo
+  // é relido antes e o que já entrou não é inserido outra vez.)
+  await runLimited(lotesNovas, 2, async (lote) => {
+    const { error } = await supabase.from('catalog').insert(lote);
+    if (error) throw error;
+    avancar();
+  });
+
+  // 3) Biblioteca compartilhada — melhor-esforço: falha aqui nunca derruba a reclassificação.
+  await runLimited(lotesBiblioteca, 2, async (lote) => {
+    await supabase.from('catalog_shared_library').upsert(lote, { onConflict: 'modelo_catalogo,nome_normalizado' });
+    avancar();
+  });
+  if (modeloCatalogo && bibliotecaCodigos.length > 0) {
+    await runLimited(bibliotecaCodigos, 4, async ({ n, codigo }) => {
+      await supabase
+        .from('catalog_shared_library')
+        .update({ codigo })
+        .eq('modelo_catalogo', modeloCatalogo)
+        .eq('nome_normalizado', n)
+        .is('codigo', null);
+    });
+  }
+
+  // Melhor-esforço: o histórico é só registro — uma falha aqui nunca desfaz nem
+  // derruba a reclassificação em si (catálogo e vendas já foram atualizados).
+  for (const lote of chunk(historico, 500)) {
+    const { error } = await supabase.from('catalog_reclassifications').insert(lote);
+    if (error) break;
+  }
+  return ids.length;
+}
+
 export function useReclassifyProdutos(storeId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      produtos,
-      categoria,
-      catalog,
-      sales,
-      dateRange,
-      origem = 'manual',
-    }: {
-      produtos: string[];
-      categoria: CategoryKey;
-      catalog: { id: string; nome: string; codigo?: string | null; categoria?: string | null }[];
-      sales: { id: string; produto: string; dataISO?: string | null; codigo?: string | null; grupo?: string | null }[];
-      /** Optional — when set, the retroactive `sales.grupo` update only
-       * touches sales within this window instead of the product's entire
-       * history (the `catalog` upsert above still always applies store-
-       * wide, so future imports keep classifying correctly regardless). */
-      dateRange?: { from?: string; to?: string };
-      /** Tags a newly-inserted catalog row's origin — 'manual' (default,
-       * every existing caller) for a human-picked reclassification,
-       * 'substancia' for the Genéricos "Substâncias" scan (ProdutosPage),
-       * so its isolated tab can list those rows separately. Only applies to
-       * the insert branch below — a product that already has a catalog row
-       * keeps that row's original origem untouched, so a manually-curated
-       * entry is never silently relabeled by a later substance match. */
-      origem?: 'manual' | 'substancia';
-    }) => {
-      if (!storeId) throw new Error('store not loaded');
-
-      // Biblioteca compartilhada por modelo_catalogo (PLANO B/MONITORAMENTO
-      // DE LOJAS): buscado antes do laço (não depois, como antes) porque
-      // agora a contribuição por produto acontece dentro do mesmo laço —
-      // ver comentário mais abaixo.
-      const { data: storeRow } = await supabase.from('stores').select('modelo_catalogo').eq('id', storeId).single();
-      const modeloCatalogo = storeRow?.modelo_catalogo ?? null;
-
-      // Índice das vendas por nome normalizado, montado UMA vez. Antes, cada produto
-      // reclassificado percorria o histórico inteiro normalizando cada venda (80 produtos
-      // x 100 mil vendas = 8 milhões de normalizações) e, de novo, ao juntar os ids no fim.
-      const salesByNorm = new Map<string, typeof sales>();
-      for (const s of sales) {
-        const key = normalize(s.produto);
-        const bucket = salesByNorm.get(key);
-        if (bucket) bucket.push(s);
-        else salesByNorm.set(key, [s]);
-      }
-
-      const historico: {
-        store_id: string;
-        nome: string;
-        nome_normalizado: string;
-        codigo: string | null;
-        categoria_de: string | null;
-        categoria_para: CategoryKey;
-        origem: 'manual' | 'substancia';
-      }[] = [];
-
-      for (const nome of produtos) {
-        const n = normalize(nome);
-
-        // Código do produto — pedido explícito do usuário, 2026-11-01
-        // (diagnóstico de leitura de planilha): o motor de classificação já
-        // prioriza código antes de qualquer busca por texto (tier 1), mas o
-        // catálogo nunca guardava o código que a própria planilha de vendas
-        // já trazia — toda reclassificação jogava isso fora. Reaproveita
-        // `sales` (já recebido por todo chamador, nenhuma tela precisa
-        // mudar) pra achar o código mais frequente associado a este nome
-        // nas vendas que estão sendo reclassificadas agora. Normalmente só
-        // existe um código por nome; em caso raro de divergência, fica com
-        // o mais frequente — nunca trava a reclassificação por causa disso.
-        const codigoCounts = new Map<string, number>();
-        const grupoCounts = new Map<string, number>();
-        for (const s of salesByNorm.get(n) ?? []) {
-          const c = (s.codigo ?? '').trim();
-          if (c) codigoCounts.set(c, (codigoCounts.get(c) ?? 0) + 1);
-          if (s.grupo) grupoCounts.set(s.grupo, (grupoCounts.get(s.grupo) ?? 0) + 1);
-        }
-        let codigo: string | null = null;
-        let melhorContagem = 0;
-        codigoCounts.forEach((count, c) => {
-          if (count > melhorContagem) {
-            melhorContagem = count;
-            codigo = c;
-          }
-        });
-
-        const existing = catalog.find((c) => normalize(c.nome) === n);
-
-        // Histórico (aba Reclassificados): onde o sistema tinha este produto ANTES.
-        // Catálogo manda (é o degrau 1 do motor); sem linha, vale a categoria mais
-        // comum nas vendas já gravadas. Só vira registro se a categoria muda de fato.
-        let categoriaDe: string | null = existing?.categoria ?? null;
-        if (!categoriaDe) {
-          let melhor = 0;
-          grupoCounts.forEach((count, g) => {
-            if (count > melhor) {
-              melhor = count;
-              categoriaDe = g;
-            }
-          });
-        }
-        if (categoriaDe !== categoria) {
-          historico.push({
-            store_id: storeId,
-            nome,
-            nome_normalizado: n,
-            codigo,
-            categoria_de: categoriaDe,
-            categoria_para: categoria,
-            origem,
-          });
-        }
-
-        if (existing) {
-          // Só preenche o código se o catálogo ainda não tinha um — nunca
-          // sobrescreve um código já gravado (manualmente ou por uma
-          // reclassificação anterior).
-          const patch: { categoria: CategoryKey; codigo?: string } =
-            codigo && !existing.codigo ? { categoria, codigo } : { categoria };
-          const { error } = await supabase.from('catalog').update(patch).eq('id', existing.id);
-          if (error) throw error;
-        } else {
-          const { error } = await supabase.from('catalog').insert({ store_id: storeId, nome, codigo, categoria, origem });
-          if (error) throw error;
-        }
-
-        // Contribuição pra Biblioteca Compartilhada (PLANO B/MONITORAMENTO
-        // DE LOJAS, "consultar a biblioteca compartilhada" — decisão de uma
-        // sessão anterior): quando a loja se identificou com um
-        // modelo_catalogo (Minha Loja), toda classificação também contribui
-        // aqui, pra que outra loja do mesmo grupo possa consultar como
-        // sugestão ao encontrar um produto não classificado. Nunca escreve
-        // nos dados de outra loja diretamente — só neste pool neutro do
-        // próprio grupo. Melhor-esforço: uma falha aqui não deve derrubar a
-        // reclassificação em si (o efeito principal, catalog + sales, já
-        // foi aplicado acima).
-        //
-        // Código do produto entra numa chamada separada e condicional
-        // (`.is('codigo', null)`), pedido explícito do usuário, 2026-11-01:
-        // o upsert de cima nunca inclui a coluna `codigo` no payload — se
-        // incluísse, uma reclassificação sem código conhecido desta vez
-        // (ex.: produto reclassificado manualmente, sem nenhuma venda no
-        // lote atual) sobrescreveria com null um código que outra loja do
-        // grupo já tinha contribuído antes. A atualização condicional abaixo
-        // só grava quando (a) temos um código agora e (b) a biblioteca
-        // ainda não tinha nenhum pra esse nome — nunca sobrescreve.
-        if (modeloCatalogo) {
-          const { error: sharedError } = await supabase
-            .from('catalog_shared_library')
-            .upsert({ modelo_catalogo: modeloCatalogo, nome, nome_normalizado: n, categoria }, { onConflict: 'modelo_catalogo,nome_normalizado' });
-          if (!sharedError && codigo) {
-            await supabase
-              .from('catalog_shared_library')
-              .update({ codigo })
-              .eq('modelo_catalogo', modeloCatalogo)
-              .eq('nome_normalizado', n)
-              .is('codigo', null);
-          }
-        }
-      }
-
-      const targets = new Set(produtos.map((p) => normalize(p)));
-      const ids = Array.from(targets)
-        .flatMap((t) => salesByNorm.get(t) ?? [])
-        .filter((s) => {
-          if (!dateRange) return true;
-          if (dateRange.from && (!s.dataISO || s.dataISO < dateRange.from)) return false;
-          if (dateRange.to && (!s.dataISO || s.dataISO > dateRange.to)) return false;
-          return true;
-        })
-        .map((s) => s.id);
-      for (let i = 0; i < ids.length; i += 500) {
-        const chunk = ids.slice(i, i + 500);
-        const { error } = await supabase.from('sales').update({ grupo: categoria }).in('id', chunk);
-        if (error) throw error;
-      }
-
-      // Melhor-esforço: o histórico é só registro — uma falha aqui nunca desfaz nem
-      // derruba a reclassificação em si (catálogo e vendas já foram atualizados).
-      if (historico.length > 0) {
-        for (let i = 0; i < historico.length; i += 500) {
-          const { error } = await supabase.from('catalog_reclassifications').insert(historico.slice(i, i + 500));
-          if (error) break;
-        }
-      }
-      return ids.length;
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['sales'] });
-      qc.invalidateQueries({ queryKey: ['catalog'] });
-      qc.invalidateQueries({ queryKey: ['catalog_reclassifications'] });
+    mutationFn: (vars: ReclassifyVars) => reclassifyProdutosRun(qc, storeId, vars),
+    // onSettled (e não onSuccess): se a gravação falhar no meio, parte já foi gravada —
+    // a tela precisa reler o catálogo de qualquer jeito, senão continua mostrando a lista
+    // velha e o próximo clique repete o que já foi feito. Só espera o catálogo e o
+    // histórico (rápidos); o histórico de vendas (grande) é relido em segundo plano.
+    onSettled: async () => {
+      void qc.invalidateQueries({ queryKey: ['sales'] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['catalog'] }),
+        qc.invalidateQueries({ queryKey: ['catalog_reclassifications'] }),
+      ]);
     },
   });
 }
