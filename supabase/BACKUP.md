@@ -1,3 +1,5 @@
+> **ATENÇÃO (2026-12-29): a cópia automática noturna está DESLIGADA** (job `backup-diario` inativo, cópias esvaziadas para liberar disco). O texto abaixo descreve o desenho antigo e só vale se o job for reativado de propósito. Hoje a cópia é o botão ADM > Backup > Exportar.
+
 # Cópia de segurança do banco — como funciona e como restaurar
 
 Segunda camada de proteção, **sem custo extra** (a primeira é o backup diário do
