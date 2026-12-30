@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useAuth } from '../../auth/AuthContext';
+import { SYSTEM_CARD_TEMPLATES } from '../../lib/systemDefaults';
 import {
   BUILT_IN_TEMPLATE,
   renderConquistaCard,
@@ -250,6 +251,7 @@ export function CardConquistaPage() {
   const lastPushRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [addingSystemId, setAddingSystemId] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -430,6 +432,29 @@ export function CardConquistaPage() {
     guard(`Excluir o modelo "${t.name}"? Essa ação não pode ser desfeita. Confirme sua senha para continuar.`, () => deleteTemplate.mutate(t.id));
   }
 
+  /** Modelos do sistema são só leitura (não existem como linha da loja). "Usar"
+   * grava uma cópia na loja, que aí pode ser marcada como padrão/editada/excluída. */
+  async function handleUseSystem(t: ConquistaCardTemplate) {
+    setError(null);
+    setAddingSystemId(t.id);
+    try {
+      await saveTemplate.mutateAsync({
+        name: t.name,
+        backgroundUrl: t.backgroundUrl,
+        logoUrl: t.logoUrl ?? null,
+        logoScale: t.logoScale ?? 0.85,
+        mostrarLogo: t.mostrarLogo ?? true,
+        foto: t.foto as unknown as Json,
+        logo: t.logo as unknown as Json,
+        textLayers: (t.textLayers ?? []) as unknown as Json,
+      });
+    } catch (e) {
+      setError(errorMessage(e, 'Falha ao adicionar o modelo.'));
+    } finally {
+      setAddingSystemId(null);
+    }
+  }
+
   const hasDefaultTemplate = !!templates?.some((t) => t.isDefault);
 
   return (
@@ -474,6 +499,24 @@ export function CardConquistaPage() {
                 Duplicar e editar
               </button>
             </div>
+
+            {SYSTEM_CARD_TEMPLATES.map((st) => {
+              const added = !!templates?.some((t) => t.name === st.name);
+              return (
+                <div key={st.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 flex flex-col gap-2">
+                  <TemplateThumb template={st} logoUrl={store?.logo_url} />
+                  <div className="text-sm font-semibold truncate">{st.name}</div>
+                  <div className="text-[11px] text-slate-500">Modelo do sistema — não pode ser editado nem excluído.</div>
+                  <button
+                    onClick={() => handleUseSystem(st)}
+                    disabled={added || addingSystemId === st.id}
+                    className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-cyan-300 hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {added ? '✓ Já adicionado' : addingSystemId === st.id ? 'Adicionando…' : 'Usar este modelo'}
+                  </button>
+                </div>
+              );
+            })}
 
             {templates?.map((t) => (
               <div key={t.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 flex flex-col gap-2">
