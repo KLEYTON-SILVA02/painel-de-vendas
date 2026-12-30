@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import podiumPremiumBg from '../../assets/ranking/podium-premium-bg.webp';
+import { SYSTEM_PODIUM_BG_URL, SYSTEM_PODIUM_SPOTS } from '../../lib/systemDefaults';
 import { TrendArrow } from '../TrendArrow';
 import type { StaircaseRow } from './PodiumStaircase';
 import { RankingCardGrid, type RankingCardSlot } from './RankingCardGrid';
@@ -40,47 +40,8 @@ export interface PodiumRankSpot {
 }
 export type PodiumSpots = Record<0 | 1 | 2, PodiumRankSpot>;
 
-export const DEFAULT_PODIUM_SPOTS: PodiumSpots = {
-  0: {
-    left: 49.98,
-    top: 45.39,
-    diameter: 16.95, // 1º — centro
-    valueLeft: 49.98,
-    valueTop: 77.95,
-    valueSize: 4.2,
-    valueMaxWidth: 32,
-    nomeLeft: 49.98,
-    nomeTop: 87.4,
-    nomeSize: 2.7,
-    nomeMaxWidth: 20,
-  },
-  1: {
-    left: 18.9,
-    top: 48.29,
-    diameter: 18.4, // 2º — esquerda
-    valueLeft: 16.53,
-    valueTop: 73.4,
-    valueSize: 3.6,
-    valueMaxWidth: 25,
-    nomeLeft: 16.53,
-    nomeTop: 81.13,
-    nomeSize: 2.3,
-    nomeMaxWidth: 17,
-  },
-  2: {
-    left: 86.12,
-    top: 47.66,
-    diameter: 17.75, // 3º — direita
-    valueLeft: 83.43,
-    valueTop: 73.37,
-    valueSize: 3.6,
-    valueMaxWidth: 25,
-    nomeLeft: 83.43,
-    nomeTop: 81.13,
-    nomeSize: 2.3,
-    nomeMaxWidth: 17,
-  },
-};
+// Padrão do sistema (calibrado sobre o fundo padrão — ver systemDefaults.ts).
+export const DEFAULT_PODIUM_SPOTS: PodiumSpots = SYSTEM_PODIUM_SPOTS;
 
 const MAX_LISTED = 15;
 // No layout de cards o limite sobe: a grade é paginada (10 por página), então
@@ -188,7 +149,7 @@ export function PodiumSplit<T extends StaircaseRow>({
     );
   }
 
-  const effectiveBg = bgUrl || podiumPremiumBg;
+  const effectiveBg = bgUrl || SYSTEM_PODIUM_BG_URL;
   const effectiveSpots = spots || DEFAULT_PODIUM_SPOTS;
   const top3 = ranking.slice(0, 3);
   const rest = ranking.slice(3, MAX_LISTED);

@@ -31,7 +31,7 @@ import {
   useStoreSettings,
 } from '../../lib/queries';
 import { uploadRankingPodiumBackground } from '../../lib/storage';
-import podiumPremiumBg from '../../assets/ranking/podium-premium-bg.webp';
+import { SYSTEM_PODIUM_BG_URL } from '../../lib/systemDefaults';
 import {
   DEFAULT_PODIUM_SPOTS,
   PODIUM_BG_RATIO,
@@ -531,7 +531,7 @@ function RankingAppearanceCard() {
 
   const bgUrl = draftBgUrl !== undefined ? draftBgUrl : storeSettings.ranking_podium_bg_url;
   const spots = draftSpots ?? (storeSettings.ranking_podium_spots as unknown as PodiumSpots | null) ?? DEFAULT_PODIUM_SPOTS;
-  const effectiveBg = bgUrl || podiumPremiumBg;
+  const effectiveBg = bgUrl || SYSTEM_PODIUM_BG_URL;
 
   function startDrag(mode: DragMode) {
     return (e: React.PointerEvent) => {
