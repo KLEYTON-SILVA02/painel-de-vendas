@@ -986,7 +986,10 @@ export async function reclassifyProdutosRun(qc: QueryClient, storeId: string | u
   // Vem ANTES do catálogo de propósito: o produto só sai da lista de pendentes quando o
   // catálogo é gravado (último passo). Se algo falhar aqui, ele continua na lista e basta
   // tentar de novo — a regravação é idempotente e não deixa meia-gravação para trás.
-  await runLimited(lotesVendas, 3, async (lote) => {
+  // Um lote por vez (não em paralelo): cada venda alterada refaz o subtotal do dia/colaborador no
+  // banco, e lotes simultâneos disputam as mesmas linhas — o banco derrubava um deles com
+  // "deadlock detected" (erro 500 em 30/12/2026).
+  await runLimited(lotesVendas, 1, async (lote) => {
     await withRetry(async () => {
       const { error } = await supabase.from('sales').update({ grupo: categoria }).in('id', lote);
       if (error) throw error;

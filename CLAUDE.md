@@ -284,3 +284,5 @@ Pedido do usuário: uma varredura automática, 1h depois do fechamento de cada l
 - **3 modelos de card do sistema** (`SYSTEM_CARD_TEMPLATES`: Natal, Black Friday, Dourado) aparecem em Modelos de Card de todas as lojas, só leitura; "Usar este modelo" grava uma cópia na loja (aí dá para definir como padrão/editar/excluir). Não são linhas do banco — nenhuma mudança de RLS/migration.
 - As imagens (fundo, 3 fundos de card, logo, 3 máscaras de foto) foram **copiadas para `photos/sistema/` no Storage** — pasta neutra, independente da 7152. Não apagar. Para mudar um padrão: subir outro arquivo nessa pasta (ou novo nome) e ajustar `systemDefaults.ts`.
 - A cópia foi feita por uma Edge Function temporária (`tmp-copiar-padroes-7152`), já trocada por uma versão vazia que devolve 410; pode ser excluída no painel do Supabase.
+
+- **Reclassificação em massa grava as vendas um lote por vez** (`runLimited(lotesVendas, 1, …)` em `reclassifyProdutosRun`): o gatilho `sales_category_totals_daily_sync` refaz o subtotal por linha, e lotes paralelos davam "deadlock detected" (500) em Auditoria > Aplicar aos selecionados (2026-12-30). Nunca voltar a paralelizar escritas em `sales`.
